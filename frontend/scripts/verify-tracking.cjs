@@ -67,7 +67,8 @@ function authCallback(relativePath, tracking, identifier = "01700000000") {
     require: (name) => {
       if (name === "react/jsx-runtime") return { jsx: noop, jsxs: noop };
       if (name === "react") return {
-        useState: (initial) => [initial && typeof initial === "object" && "phoneNumber" in initial ? { ...initial, phoneNumber: identifier } : initial, noop],
+        useState: (initial) => [initial === "phone" ? (identifier.includes("@") ? "email" : "phone") :
+          initial && typeof initial === "object" && "phoneNumber" in initial ? { ...initial, phoneNumber: identifier } : initial, noop],
         useRef: () => ({ current: null }), useEffect: noop,
       };
       if (name === "@tanstack/react-query") return {
@@ -112,7 +113,12 @@ function mountPurchaseTracker(tracking, search, receipt) {
     },
   };
   vm.runInNewContext(compile("lib/PurchaseTracker.tsx"), sandbox);
-  sandbox.exports.default();
+  const params = new URLSearchParams(search);
+  sandbox.exports.default({
+    paymentId: params.get("payment_id") ?? undefined,
+    purpose: params.get("purpose") ?? undefined,
+    enabled: true,
+  });
   return { calls, listeners, cleanup: () => cleanup?.(),
     settle: async () => { await new Promise(setImmediate); await Promise.all(tasks); } };
 }
@@ -156,6 +162,36 @@ async function main() {
   assert.equal(guest.events[0].user_type, "guest");
   assert(!JSON.stringify(guest.events).includes("Viewed Profile"));
   assert(!JSON.stringify(guest.events).includes("01811111111"));
+
+  const blog = setup();
+  for (const pagePath of ["/blog", "/blog/marriage-guide", "/blog/another-article", "/blog/" + encodeURIComponent("বিবাহ")]) {
+    assert.equal(blog.api.safePage(pagePath + "?q=private-search#section"), pagePath);
+    blog.sandbox.location.pathname = pagePath;
+    await blog.api.pageViewEvent();
+    const event = blog.events.at(-1);
+    assert.equal(event.event, "page_view");
+    assert.equal(event.page_path, pagePath);
+    assert.equal(event.page_location, "https://niqaha.com" + pagePath);
+    assert.equal(event.content_type, "blog");
+    assert.equal(event.analytics_consent, "granted");
+  }
+  assert.equal(blog.events.length, 4);
+  for (const privatePath of ["/dashboard/blog", "/dashboard/blog/article-id", "/blogger", "/blog/article/edit"]) {
+    assert.equal(blog.api.safePage(privatePath), "/private");
+    blog.sandbox.location.pathname = privatePath;
+    await blog.api.pageViewEvent();
+  }
+  assert.equal(blog.events.length, 4, "Blog admin and unrelated routes must remain excluded");
+  const blogConsent = setup({ consent: "denied" });
+  blogConsent.sandbox.location.pathname = "/blog/marriage-guide";
+  await blogConsent.api.pageViewEvent();
+  assert.equal(blogConsent.events.length, 0);
+  assert.equal(blogConsent.state.lookups, 0);
+  blogConsent.api.updateTrackingConsent("granted");
+  await blogConsent.api.pageViewEvent();
+  assert.equal(blogConsent.events.length, 1);
+  assert.equal(blogConsent.events[0].page_path, "/blog/marriage-guide");
+  console.log("PASS blog page views: index, articles, encoded slugs, consent, safe URLs, and private route exclusion.");
 
   const existing = setup({ user: alice });
   await existing.api.pageViewEvent();

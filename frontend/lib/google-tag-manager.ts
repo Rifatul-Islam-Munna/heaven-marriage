@@ -111,6 +111,7 @@ export function clearTrackingUser() {
 export function safePage(path: string) {
   const clean = path.split(/[?#]/)[0];
   if (clean.startsWith("/biodata/")) return "/biodata/profile";
+  if (clean === "/blog" || /^\/blog\/[^/]+$/.test(clean)) return clean;
   if (["/", "/about", "/contact", "/faq", "/guidelines", "/pricing", "/biodata", "/signup", "/login", "/premium", "/policies/terms", "/policies/refund", "/policies/privacy"].includes(clean)) return clean;
   return "/private";
 }
@@ -149,7 +150,7 @@ export async function trackEvent(event: TrackingEvent, payload: SafePayload = {}
       page_path: pagePath,
       page_title: "Niqaha.com",
       page_referrer: "",
-      content_type: purchase?.purpose || "biodata",
+      content_type: purchase?.purpose || (pagePath === "/blog" || pagePath.startsWith("/blog/") ? "blog" : "biodata"),
       ...userContext(user),
       ...customer,
       order_id: purchase?.order_id ?? null,

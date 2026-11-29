@@ -8,7 +8,7 @@ discloses available account names, email, phone, and address for tracking.
 
 | Event | Trigger | Method |
 | --- | --- | --- |
-| `page_view` | Public page navigation or accepting consent | — |
+| `page_view` | Public page navigation (including blog index/articles) or accepting consent | — |
 | `ViewContent` | Biodata profile loaded | — |
 | `Search` | Search button or filter change | — |
 | `Contact` | Contact link click | `call`, `whatsapp`, `messenger` |
@@ -89,6 +89,8 @@ fields absent from that response remain null until a profile refresh.
 Logout, account switching, and consent revocation clear the current GTM identity.
 Private routes remain excluded except successful auth and purchase events, whose
 URLs become `/private`. Biodata profile URLs become `/biodata/profile`.
+Blog page views retain `/blog` or `/blog/<slug>` with `content_type: "blog"`.
+Query strings and fragments are excluded; dashboard blog editor routes stay private.
 
 ## Customer information and matching hashes
 
