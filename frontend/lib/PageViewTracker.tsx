@@ -17,6 +17,7 @@ export function PageViewTracker() {
       if (!link) return;
       const href = link.getAttribute("href") || "";
       if (href.startsWith("tel:")) contactEvent("call");
+      else if (href.startsWith("mailto:")) contactEvent("email");
       else if (/^https:\/\/(wa\.me|api\.whatsapp\.com)\//.test(href))
         contactEvent("whatsapp");
       else if (

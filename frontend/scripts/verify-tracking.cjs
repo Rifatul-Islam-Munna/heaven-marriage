@@ -131,7 +131,182 @@ function receipt(purpose = "premium") {
         ...(purpose === "connections" ? { connection_credits: 10 } : {}) }] } };
 }
 
+function componentHandler(relativePath, { variable, url }, context) {
+  const source = ts.createSourceFile(relativePath,
+    fs.readFileSync(path.join(__dirname, "..", relativePath), "utf8"),
+    ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let handler;
+  const visit = (node) => {
+    if (variable && ts.isVariableDeclaration(node) && node.name.getText(source) === variable)
+      handler = node.initializer;
+    if (url && ts.isCallExpression(node) && node.expression.getText(source) === "useCommonMutationApi") {
+      const properties = node.arguments[0]?.properties || [];
+      if (properties.some((p) => p.name?.getText(source) === "url" && p.initializer?.text === url))
+        handler = properties.find((p) => p.name?.getText(source) === "onSuccess")?.initializer;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  assert(handler, "Missing handler in " + relativePath);
+  const sandbox = { exports: {}, URL, ...context };
+  vm.runInNewContext(ts.transpileModule(`exports.handler = (${handler.getText(source)});`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText, sandbox);
+  return sandbox.exports.handler;
+}
+
+function mountBlogTracking(tracking) {
+  const tasks = [], listeners = new Map(), last = { current: null };
+  let effect, cleanup;
+  const sandbox = {
+    exports: {},
+    window: {
+      addEventListener: (name, listener) => listeners.set(name, listener),
+      removeEventListener: (name) => listeners.delete(name),
+    },
+    require: (name) => {
+      if (name === "react") return { useRef: () => last, useEffect: (callback) => { effect = callback; } };
+      if (name === "@/lib/google-tag-manager") return {
+        ...tracking.api,
+        ...Object.fromEntries(["viewContentEvent", "searchEvent"].map((event) => [event, (...args) => {
+          const task = tracking.api[event](...args);
+          tasks.push(task);
+          return task;
+        }])),
+      };
+      throw new Error("Unexpected blog tracker import: " + name);
+    },
+  };
+  vm.runInNewContext(compile("components/custom/blog/BlogTracking.tsx"), sandbox);
+  return {
+    listeners,
+    render: (props) => { cleanup?.(); sandbox.exports.default(props); cleanup = effect(); },
+    cleanup: () => cleanup?.(),
+    settle: async () => { await new Promise(setImmediate); await Promise.all(tasks); },
+  };
+}
+
+async function verifyRequestedEvents() {
+  const denied = setup({ consent: "denied", user: alice });
+  await denied.api.submitApplicationEvent(alice._id);
+  await denied.api.initiateCheckoutEvent("premium");
+  await denied.api.contactEvent("form");
+  assert.equal(denied.events.length, 0);
+  assert.equal(denied.state.lookups, 0);
+
+  const application = setup({ user: alice });
+  application.sandbox.location.pathname = "/profile/my-profile";
+  let navigations = 0;
+  const submitSuccess = componentHandler("components/custom/updateProfile/ProfileUpdateForm.tsx",
+    { url: "/user/update-user" }, { ...application.api,
+      queryClient: { invalidateQueries: () => {} }, router: { push: () => { navigations++; } } });
+  await submitSuccess({ data: { _id: alice._id, biodataStatus: "draft" } });
+  assert.equal(application.events.length, 0, "Drafts must not count as applications");
+  await submitSuccess({ data: { _id: alice._id, biodataStatus: "submitted" } });
+  await submitSuccess({ data: { _id: alice._id, biodataStatus: "submitted" } });
+  assert.equal(application.events.length, 1);
+  assert.equal(application.events[0].event, "SubmitApplication");
+  assert.equal(application.events[0].page_path, "/private");
+  assert.equal(application.events[0].user_id, alice._id);
+  assert.equal(navigations, 3);
+
+  for (const [file, purpose, variable, url, publicPath] of [
+    ["components/custom/profile/PremiumCheckoutButton.tsx", "premium", "beginPayment", undefined, "/premium"],
+    ["components/custom/profile/PlatformOverview.tsx", "premium", undefined, "/platform/premium/checkout", "/profile"],
+    ["app/pricing/page.tsx", "connections", undefined, "/user/Buy-packages", "/pricing"],
+    ["components/custom/Home/PricingSection.tsx", "connections", undefined, "/user/Buy-packages", "/"],
+  ]) {
+    const checkout = setup({ user: alice });
+    checkout.sandbox.location.pathname = publicPath;
+    const gateway = "https://secure.zinipay.com/payment/example";
+    let redirects = 0, response = { paymentUrl: gateway };
+    const redirect = (destination) => {
+      assert.equal(destination, gateway);
+      assert.equal(checkout.events.at(-1)?.event, "InitiateCheckout", file + " must track before redirect");
+      assert.equal(checkout.events.at(-1).content_type, purpose);
+      redirects++;
+    };
+    const handler = componentHandler(file, { variable, url }, {
+      ...checkout.api, loading: false, paying: false, subscribed: false,
+      user: { ...alice, role: "user" }, setPaying: () => {},
+      PostRequestAxios: async () => [response, null],
+      toast: { error: () => {} }, window: { location: { assign: redirect } }, router: { push: redirect },
+    });
+    response = {};
+    await handler(response);
+    assert.equal(checkout.events.length, 0, "Failed checkout must not emit a conversion");
+    assert.equal(redirects, 0);
+    response = { paymentUrl: gateway };
+    await handler(response);
+    assert.equal(redirects, 1);
+    assert.equal(checkout.events.length, 1);
+    assert.equal(checkout.events[0].ecommerce, null, "Checkout must not reuse a purchase receipt");
+  }
+
+  const contact = setup({ user: alice });
+  contact.sandbox.location.pathname = "/contact";
+  const contactTasks = [];
+  let attempts = 0, validCaptcha = false;
+  const send = componentHandler("app/contact/page.tsx", { variable: "handleSubmit" }, {
+    ...contact.api, formData: { name: "Sender", email: "sender@example.test", mobile: "01700000000", description: "Private message" },
+    contactEvent: (method) => {
+      const task = contact.api.contactEvent(method);
+      contactTasks.push(task);
+      return task;
+    },
+    captchaInput: "valid", validateCaptcha: () => validCaptcha,
+    setCaptchaInput: () => {}, loadCaptchaEnginge: () => {}, toast: { error: () => {} },
+    contactMutation: { mutate: () => { attempts++; } },
+  });
+  send({ preventDefault: () => {} });
+  assert.equal(attempts, 0);
+  assert.equal(contact.events.length, 0);
+  validCaptcha = true;
+  send({ preventDefault: () => {} });
+  await Promise.all(contactTasks);
+  assert.equal(attempts, 1);
+  assert.equal(contact.events[0].event, "Contact");
+  assert.equal(contact.events[0].contact_method, "form");
+  assert(!JSON.stringify(contact.events).includes("Private message"));
+  assert(!contact.events.some((event) => event.event === "Lead"), "Contact attempt must not imply successful delivery");
+
+  const blog = setup({ consent: "denied", user: alice });
+  blog.sandbox.location.pathname = "/blog/marriage-guide";
+  const mounted = mountBlogTracking(blog);
+  mounted.render({ articleId: "article-1" });
+  await mounted.settle();
+  assert.equal(blog.events.length, 0);
+  blog.api.updateTrackingConsent("granted");
+  mounted.listeners.get("niqaha:tracking-consent-granted")();
+  await mounted.settle();
+  mounted.render({ articleId: "article-1" });
+  await mounted.settle();
+  assert.equal(blog.events.length, 1, "Strict Mode and late consent must not duplicate article views");
+  assert.equal(blog.events[0].event, "ViewContent");
+  assert.equal(blog.events[0].content_type, "blog");
+  blog.sandbox.location.pathname = "/blog";
+  mounted.render({});
+  mounted.render({ searchKey: "private search" });
+  await mounted.settle();
+  mounted.render({ searchKey: "private search" });
+  await mounted.settle();
+  assert.equal(blog.events.length, 2);
+  assert.equal(blog.events[1].event, "Search");
+  mounted.render({ searchKey: "different category" });
+  await mounted.settle();
+  assert.equal(blog.events.length, 3);
+  mounted.render({});
+  mounted.render({ searchKey: "different category" });
+  await mounted.settle();
+  assert.equal(blog.events.length, 4, "Clearing filters must allow the same search again");
+  assert(!JSON.stringify(blog.events).includes("private search"));
+  mounted.cleanup();
+  assert.equal(mounted.listeners.size, 0);
+  console.log("PASS requested events: blog views/search, contact attempts, submitted biodata, all four checkout redirects, consent, and deduplication.");
+}
+
 async function main() {
+  await verifyRequestedEvents();
   const denied = setup({ consent: "denied", user: alice });
   await denied.api.registrationEvent(alice, "phone");
   await denied.api.pageViewEvent();

@@ -46,6 +46,7 @@ import { useProfileStore } from "@/zustan/useProfileStore";
 import { useQueryWrapper } from "@/api-hooks/react-query-wrapper";
 import { useCommonMutationApi } from "@/api-hooks/use-api-mutation";
 import { PatchRequestAxios } from "@/api-hooks/api-hooks";
+import { submitApplicationEvent } from "@/lib/google-tag-manager";
 import {
   defaultQuestions,
   questionApplies,
@@ -911,7 +912,10 @@ export default function ProfileUpdateForm() {
     url: "/user/update-user",
     mutationKey: ["update-user"],
     successMessage: "আলহামদুলিল্লাহ! আপনার বায়োডাটা জমা হয়েছে।",
-    onSuccess: () => {
+    onSuccess: async (result) => {
+      if (result?.data?._id && result.data.biodataStatus === "submitted") {
+        await submitApplicationEvent(String(result.data._id)).catch(() => {});
+      }
       void queryClient.invalidateQueries({
         queryKey: ["get-my-profile-for-success"],
       });

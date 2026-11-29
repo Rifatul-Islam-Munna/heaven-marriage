@@ -8,6 +8,7 @@ import Link from "next/link";
 import { formatPremiumFee,premiumTotal, resolvePremiumSettings, type PremiumSettings } from "@/lib/premium-settings";
 import VerifyContact from "./VerifyContact";
 import { useState } from "react";
+import { initiateCheckoutEvent } from "@/lib/google-tag-manager";
 type Summary = {
   journey: {
     created: boolean;
@@ -77,9 +78,11 @@ export default function PlatformOverview() {
     url: "/platform/premium/checkout",
     method: "POST",
     successMessage: "bKash payment started",
-    onSuccess: (payment) => {
-      if (payment?.paymentUrl && /^https:\/\//.test(payment.paymentUrl))
+    onSuccess: async (payment) => {
+      if (payment?.paymentUrl && /^https:\/\//.test(payment.paymentUrl)) {
+        await initiateCheckoutEvent("premium").catch(() => {});
         window.location.assign(payment.paymentUrl);
+      }
     },
   });
   const pay = useCommonMutationApi({

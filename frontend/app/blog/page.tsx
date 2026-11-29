@@ -4,6 +4,7 @@ import Link from 'next/link';
 import {ArrowLeft,ArrowRight,BookOpen,ChevronRight,Heart,Search} from 'lucide-react';
 import {blogCategories,blogListing} from '@/lib/blog-server';
 import BlogCard from '@/components/custom/blog/BlogCard';
+import BlogTracking from '@/components/custom/blog/BlogTracking';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {cn} from '@/lib/utils';
@@ -43,6 +44,7 @@ export default async function BlogIndex({searchParams}:Params){
       'border-pink-100 bg-white text-muted-foreground hover:border-pink-300 hover:bg-pink-50 hover:text-primary',
   );
   return <main className="min-h-screen bg-gradient-to-b from-background via-pink-50/20 to-background text-foreground">
+    <BlogTracking searchKey={q||category?JSON.stringify([q,category,page]):undefined}/>
     <SeoStructuredData path="/blog"/>
     <script type="application/ld+json" dangerouslySetInnerHTML={{
       __html:JSON.stringify(collectionLd).replace(/</g,'\\u003c')}}/>

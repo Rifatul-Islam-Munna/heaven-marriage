@@ -5,12 +5,13 @@ import { buildCustomerContext, emptyCustomerContext, type PurchaseReceipt, type 
 export type { PurchaseReceipt, TrackingUser } from "./tracking-customer";
 
 export type AuthMethod = "phone" | "email" | "google";
-export type ConversionEvent = "ViewContent" | "Search" | "Contact" | "Lead" | "CompleteRegistration";
+export type ConversionEvent = "ViewContent" | "Search" | "Contact" | "Lead" | "CompleteRegistration" | "SubmitApplication" | "InitiateCheckout";
 type TrackingEvent = ConversionEvent | "page_view" | "login" | "sign_up" | "purchase";
 type SafePayload = {
   event_id?: string;
   method?: AuthMethod | "call" | "whatsapp" | "messenger" | "form" | "interest";
   purchase?: PurchaseReceipt;
+  purpose?: "premium" | "connections";
 };
 
 const emitted = new Set<string>();
@@ -120,7 +121,7 @@ export async function trackEvent(event: TrackingEvent, payload: SafePayload = {}
   if (typeof window === "undefined" || !hasTrackingConsent()) return;
   const pagePath = safePage(location.pathname);
   const pageLocation = location.origin + pagePath;
-  if (pagePath === "/private" && !["CompleteRegistration", "login", "sign_up", "purchase"].includes(event)) return;
+  if (pagePath === "/private" && !["CompleteRegistration", "login", "sign_up", "purchase", "SubmitApplication", "InitiateCheckout"].includes(event)) return;
 
   const purchase = event === "purchase" ? payload.purchase : undefined;
   if (event === "purchase" && !validPurchase(purchase)) return;
@@ -150,7 +151,7 @@ export async function trackEvent(event: TrackingEvent, payload: SafePayload = {}
       page_path: pagePath,
       page_title: "Niqaha.com",
       page_referrer: "",
-      content_type: purchase?.purpose || (pagePath === "/blog" || pagePath.startsWith("/blog/") ? "blog" : "biodata"),
+      content_type: purchase?.purpose || (event === "InitiateCheckout" ? payload.purpose : undefined) || (pagePath === "/blog" || pagePath.startsWith("/blog/") ? "blog" : "biodata"),
       ...userContext(user),
       ...customer,
       order_id: purchase?.order_id ?? null,
@@ -198,6 +199,8 @@ export const viewContentEvent = (_payload?: unknown, key?: string) => trackEvent
 export const searchEvent = () => trackEvent("Search");
 export const contactEvent = (method: SafePayload["method"]) => trackEvent("Contact", { method });
 export const leadEvent = (key: string, method: SafePayload["method"] = "form") => trackEvent("Lead", { method }, key);
+export const submitApplicationEvent = (key: string) => trackEvent("SubmitApplication", {}, key);
+export const initiateCheckoutEvent = (purpose: "premium" | "connections") => trackEvent("InitiateCheckout", { purpose });
 export async function loginEvent(user: TrackingUser, method: AuthMethod) {
   if (!setTrackingUser(user, false)) return;
   return trackEvent("login", { method });

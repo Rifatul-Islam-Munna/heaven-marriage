@@ -9,13 +9,15 @@ discloses available account names, email, phone, and address for tracking.
 | Event | Trigger | Method |
 | --- | --- | --- |
 | `page_view` | Public page navigation (including blog index/articles) or accepting consent | — |
-| `ViewContent` | Biodata profile loaded | — |
-| `Search` | Search button or filter change | — |
-| `Contact` | Contact link click | `call`, `whatsapp`, `messenger` |
+| `ViewContent` | Biodata profile or published blog article loaded | — |
+| `Search` | Biodata search/filter change or blog search/category results loaded | — |
+| `Contact` | Contact link click or validated contact form submission attempt | `call`, `whatsapp`, `messenger`, `email`, `form` |
 | `Lead` | Successful contact form or new shortlist entry | `form`, `interest` |
 | `CompleteRegistration` | Successful OTP signup or new Google account | `phone`, `email`, `google` |
 | `sign_up` | Same successful registration; GA4 event name | `phone`, `email`, `google` |
 | `login` | Successful existing-account login | `phone`, `email`, `google` |
+| `SubmitApplication` | Complete biodata successfully submitted for review | — |
+| `InitiateCheckout` | Premium/connection payment session created, before gateway redirect | — |
 | `purchase` | Verified paid premium/connection order after returning from bKash | — |
 | `consent_revoked` | Declining/revoking consent | — |
 
@@ -87,10 +89,24 @@ tracking contact/address fields from that account. Initial events await identity
 lookup; page views refresh it. Auth callbacks can use the verified auth response;
 fields absent from that response remain null until a profile refresh.
 Logout, account switching, and consent revocation clear the current GTM identity.
-Private routes remain excluded except successful auth and purchase events, whose
+Private routes remain excluded except successful auth, biodata submission, checkout, and purchase events, whose
 URLs become `/private`. Biodata profile URLs become `/biodata/profile`.
 Blog page views retain `/blog` or `/blog/<slug>` with `content_type: "blog"`.
 Query strings and fragments are excluded; dashboard blog editor routes stay private.
+
+Blog articles also emit `ViewContent`, including when consent is accepted after
+the article loads. Blog searches/categories emit `Search` without search text.
+`Contact` with `form` fires before sending a validated form request, including
+requests that fail; the existing `Lead` still requires a successful response.
+Draft saves and failed biodata submissions do not emit `SubmitApplication`.
+All four checkout entry points emit `InitiateCheckout` before redirecting, with
+`content_type` set to `premium` or `connections`. Failed checkout creation emits
+no event. Tracking failures do not block submission or payment navigation.
+
+In GTM, map `ViewContent`, `Search`, `Contact`, `SubmitApplication`, and
+`InitiateCheckout` to the same Meta standard event names. Keep the existing
+lowercase `purchase` mapped to Meta `Purchase`; do not fire a second purchase tag
+for the same order. These code changes do not publish the live GTM container.
 
 ## Customer information and matching hashes
 

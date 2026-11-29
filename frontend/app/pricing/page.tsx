@@ -8,6 +8,7 @@ import { useQueryWrapper } from "@/api-hooks/react-query-wrapper";
 import { useCommonMutationApi } from "@/api-hooks/use-api-mutation";
 import Link from "next/link";
 import PremiumOfferCard from "@/components/custom/profile/PremiumOfferCard";
+import { initiateCheckoutEvent } from "@/lib/google-tag-manager";
 
 interface Pricing {
   _id: string;
@@ -39,7 +40,7 @@ const PricingPage = () => {
   const { mutate, isPending } = useCommonMutationApi({
     method: "POST",
     url: "/user/Buy-packages",
-    onSuccess: (data) => {
+    onSuccess: async (data) => {
       if (!data?.paymentUrl) return;
       try {
         const checkoutUrl = new URL(data.paymentUrl);
@@ -52,6 +53,7 @@ const PricingPage = () => {
           checkoutUrl.password
         )
           return;
+        await initiateCheckoutEvent("connections").catch(() => {});
         window.location.assign(checkoutUrl.toString());
       } catch {
         // Never navigate to an invalid or untrusted payment destination.

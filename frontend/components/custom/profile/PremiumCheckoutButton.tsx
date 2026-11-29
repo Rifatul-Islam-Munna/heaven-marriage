@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { PostRequestAxios } from "@/api-hooks/api-hooks";
 import { useQueryWrapper } from "@/api-hooks/react-query-wrapper";
 import { useUser } from "@/lib/useUser";
+import { initiateCheckoutEvent } from "@/lib/google-tag-manager";
 
 type PremiumSummary = { accountType?: string };
 
@@ -57,6 +58,7 @@ export default function PremiumCheckoutButton({ amount }: { amount: string }) {
       ) {
         throw new Error("Invalid payment URL");
       }
+      await initiateCheckoutEvent("premium").catch(() => {});
       window.location.assign(redirect.href);
     } catch {
       toast.error("নিরাপদ ZiniPay checkout চালু করা যায়নি। আবার চেষ্টা করুন।");

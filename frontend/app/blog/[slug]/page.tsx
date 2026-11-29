@@ -12,6 +12,7 @@ import SeoStructuredData from '@/components/custom/seo/SeoStructuredData';
 import BlogContent,{articleHeadings} from '@/components/custom/blog/BlogContent';
 import BlogCard from '@/components/custom/blog/BlogCard';
 import ShareArticle from '@/components/custom/blog/ShareArticle';
+import BlogTracking from '@/components/custom/blog/BlogTracking';
 
 export const dynamic='force-dynamic';
 type Props={params:Promise<{slug:string}>};
@@ -60,6 +61,7 @@ export default async function BlogArticlePage({params}:Props){
     {'@type':'ListItem',position:3,name:post.title,item:'https://niqaha.com'+path},
   ]};
   return <main className="min-h-screen bg-background text-foreground">
+    <BlogTracking articleId={post.id}/>
     <SeoStructuredData path={path}/>
     <script type="application/ld+json" dangerouslySetInnerHTML={{
       __html:JSON.stringify([schema,breadcrumb]).replace(/</g,'\\u003c')}}/>

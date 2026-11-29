@@ -8,6 +8,7 @@ import { useQueryWrapper } from "@/api-hooks/react-query-wrapper";
 import { useCommonMutationApi } from "@/api-hooks/use-api-mutation";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { initiateCheckoutEvent } from "@/lib/google-tag-manager";
 
 interface Pricing {
   _id: string;
@@ -44,8 +45,9 @@ const PricingSection = () => {
   const { mutate, isPending } = useCommonMutationApi({
     method: "POST",
     url: "/user/Buy-packages",
-    onSuccess: (data) => {
-      console.log(data);
+    onSuccess: async (data) => {
+      if (!data?.paymentUrl) return;
+      await initiateCheckoutEvent("connections").catch(() => {});
       router.push(data?.paymentUrl);
     },
   });

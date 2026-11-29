@@ -1,6 +1,6 @@
 "use client";
 
-import { leadEvent } from "@/lib/google-tag-manager";
+import { contactEvent, leadEvent } from "@/lib/google-tag-manager";
 import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -93,6 +93,7 @@ export default function ContactPage() {
     }
 
     // Submit form
+    void contactEvent("form");
     contactMutation.mutate(formData);
   };
 
