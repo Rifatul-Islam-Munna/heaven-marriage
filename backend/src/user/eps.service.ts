@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { HttpService } from '@nestjs/axios';
 import { ConfigService } from '@nestjs/config';
 import { createHmac, randomInt } from 'node:crypto';
@@ -164,10 +164,6 @@ export class EpsService {
     if (!Number.isFinite(amount) || amount <= 0 || !orderId || orderId.length > 150 ||
       !/^\d{10,40}$/.test(paymentId) || !['premium', 'connections'].includes(purpose))
       throw new EpsRequestError('Invalid EPS checkout details', false);
-    // V5 marks these customer fields mandatory. Do not send empty live contacts
-    // or fabricate contact information for phone-only / incomplete accounts.
-    if (mode === 'live' && (!customer.name?.trim() || !customer.email?.trim() || !customer.phone?.trim()))
-      throw new BadRequestException('Complete your name, email and phone number in your profile before EPS payment.');
     const callback = (outcome: string) => {
       // Keep our binding in the path: EPS can append its own query string safely.
       const url = new URL(this.appUrl('BACKEND') + '/user/eps-payment-callback/' +
@@ -178,7 +174,8 @@ export class EpsService {
       merchantId: this.merchantId(), storeId: this.credentials(mode).storeId,
       customerOrderId: orderId, merchantTransactionId: paymentId, transactionTypeId: 1,
       totalAmount: amount, successUrl: callback('success'), failUrl: callback('failed'), cancelUrl: callback('cancelled'),
-      customerName: customer.name || '', customerEmail: customer.email || '', customerPhone: customer.phone || '',
+      // Profile contact details are optional for checkout; leave missing values empty.
+      customerName: customer.name?.trim() || '', customerEmail: customer.email?.trim() || '', customerPhone: customer.phone?.trim() || '',
       customerAddress: customer.address || 'N/A', customerCity: customer.city || 'N/A',
       customerState: customer.city || 'N/A', customerPostcode: 'N/A', customerCountry: customer.country || 'BD',
       productName: purpose === 'premium' ? 'Niqaha Premium membership' : 'Niqaha connection package',

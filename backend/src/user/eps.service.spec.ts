@@ -103,11 +103,30 @@ describe('EPS gateway contract', () => {
     expect(http.get).not.toHaveBeenCalled();
   });
 
-  it.each(['name', 'email', 'phone'])('requires the V5 mandatory live customer %s', async field => {
-    const { eps, http } = setup({ EPS_MODE: 'live', FRONTEND_URL: 'https://niqaha.com', BACKEND_URL: 'https://api.niqaha.com' });
-    await expect(eps.createInvoice(250, 'order', 'connections', { ...customer, [field]: ' ' }, id))
-      .rejects.toThrow('Complete your name, email and phone number');
-    expect(http.post).not.toHaveBeenCalled();
+  describe.each(['demo', 'live'])('%s checkout with optional customer contacts', mode => {
+    const overrides = { EPS_MODE: mode, FRONTEND_URL: 'https://niqaha.com', BACKEND_URL: 'https://api.niqaha.com' };
+
+    describe.each(['name', 'email', 'phone'] as const)('optional %s', field => {
+      it.each([undefined, null, '', '   '])('accepts %p without blocking checkout', async value => {
+        const { eps, http } = setup(overrides);
+        await expect(eps.createInvoice(250, 'order', 'connections', { ...customer, [field]: value }, id))
+          .resolves.toMatchObject({ paymentId: id, gatewayMode: mode });
+        expect((http.post.mock.calls[1] as any)[1]).toMatchObject({
+          customerName: field === 'name' ? '' : customer.name,
+          customerEmail: field === 'email' ? '' : customer.email,
+          customerPhone: field === 'phone' ? '' : customer.phone,
+        });
+      });
+    });
+
+    it.each(['connections', 'premium'] as const)('starts %s checkout without any contact details', async purpose => {
+      const { eps, http } = setup(overrides);
+      await expect(eps.createInvoice(250, 'order', purpose, {}, id))
+        .resolves.toMatchObject({ paymentId: id, gatewayMode: mode });
+      expect((http.post.mock.calls[1] as any)[1]).toMatchObject({
+        customerName: '', customerEmail: '', customerPhone: '',
+      });
+    });
   });
 
   it('keeps an existing demo order verifiable after switching to live', async () => {

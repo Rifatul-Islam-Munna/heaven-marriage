@@ -44,8 +44,9 @@ The local mode remains demo until explicitly changed.
   Optional `EPS_FRONTEND_URL` and `EPS_BACKEND_URL` override these for payments.
   Live URLs must use public HTTPS. Demo accepts localhost for a browser running
   on the same computer; remote browsers need a public HTTPS staging URL or tunnel.
-- Live checkout requires the member's name, email and phone number, as specified
-  by V5. Missing contact details produce an actionable profile-completion error.
+- Name, email and phone number are optional for connection and Premium checkout
+  in both demo and live modes. Available profile values are sent to EPS; missing
+  or blank values are sent as empty strings without blocking checkout.
 - Keep sandbox and production databases separate. Demo payments can activate test
   member benefits but are excluded from the verified income report.
 
