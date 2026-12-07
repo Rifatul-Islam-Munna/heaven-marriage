@@ -2,8 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { useDebounce } from 'use-debounce';
 import {
-  Check, ClipboardList, Copy, CreditCard, Crown, ExternalLink, History, Loader2, NotebookPen, RefreshCw, Search, Send,
+  Check, ChevronLeft, ChevronRight, ClipboardList, Copy, CreditCard, Crown, ExternalLink, History, Loader2, NotebookPen, RefreshCw, Search, Send,
   Settings2, SlidersHorizontal, TriangleAlert, User, Wallet,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -28,7 +29,11 @@ type Case = {
   id: string; userId: string; targetId?: string; kind: string; status: string;
   message: string; transactionReference?: string; adminNotes?: string; fee?: number;
 };
-type Payment = { id: string; status: string; userId: string; quantity: number; amount: number; transactionId?: string; paymentId?:string; paidAt?:string; refundedAt?:string };
+type Payment = { id: string; status: string; userId: string; quantity: number; amount: number; gateway?:string; gatewayMode?:string; transactionId?: string; paymentId?:string; paidAt?:string; refundedAt?:string;
+  member?: { name?: string; email?: string | null; phoneNumber?: string | null } | null };
+type PaymentFilters = { page: number; limit: number; query: string; status: string };
+type PaymentPage = { data: Payment[]; page: number; limit: number; totalItems: number; totalPages: number;
+  hasNextPage: boolean; hasPreviousPage: boolean; paidTotal: number; pendingManualCount: number };
 type Audit = { _id: string; actor: string; action: string; target: string; reason: string; createdAt: string };
 type Settings = Record<string, unknown>;
 type Tone = 'positive' | 'warning' | 'neutral' | 'negative' | 'info';
@@ -380,11 +385,10 @@ function RequestsTab({ cases, loading, onChanged, onLookup, canReviewDeletion }:
   </Panel>;
 }
 
-function PaymentsTab({ payments, loading, onChanged, askConfirm }: {
-  payments?: Payment[]; loading: boolean; onChanged: () => void; askConfirm: (confirm: Confirm) => void;
+function PaymentsTab({ payments, filters, onFilters, loading, fetching, error, onChanged, askConfirm }: {
+  payments?: PaymentPage; filters: PaymentFilters; onFilters: (value: PaymentFilters) => void;
+  loading: boolean; fetching: boolean; error?: string; onChanged: () => void; askConfirm: (confirm: Confirm) => void;
 }) {
-  const [query, setQuery] = useState('');
-  const [status, setStatus] = useState('all');
   const [verifyTarget, setVerifyTarget] = useState<Payment | null>(null);
   const [orderId, setOrderId] = useState('');
   const [reference, setReference] = useState('');
@@ -392,15 +396,10 @@ function PaymentsTab({ payments, loading, onChanged, askConfirm }: {
   const [returned, setReturned] = useState(false);
   const [busy, setBusy] = useState(false);
   const reversalRef = useRef<HTMLDivElement>(null);
-  const list = useMemo(() => payments || [], [payments]);
-  const statuses = useMemo(() => [...new Set(list.map(item => item.status))].sort(), [list]);
-  const visible = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return list.filter(item => (status === 'all' || item.status === status) &&
-      (!q || [item.id, item.userId, item.transactionId || ''].some(value => value.toLowerCase().includes(q))))
-      .sort((a, b) => Number(b.status === 'pending_manual') - Number(a.status === 'pending_manual'));
-  }, [list, query, status]);
-  const total = visible.filter(item=>item.status==='paid').reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+  const visible = payments?.data || [];
+  const page = payments?.page ?? filters.page;
+  const totalPages = payments?.totalPages ?? 1;
+  const totalItems = payments?.totalItems ?? 0;
   const canReverse = !busy && !!orderId.trim() && !!reference.trim() && !!reason.trim() && returned;
   const startReversal = (item: Payment) => {
     setOrderId(item.id);
@@ -426,15 +425,17 @@ function PaymentsTab({ payments, loading, onChanged, askConfirm }: {
 
   return <div className="space-y-4">
     <IncomeOverview />
-    <Panel title="Connection payments" description={`${visible.length} orders · ${taka(total)} confirmed paid in this filtered list (not premium)`} bodyClassName="p-0"
+    <Panel title="Connection payments" description={`${totalItems} orders · ${taka(payments?.paidTotal || 0)} confirmed paid across matching orders (excludes demo and premium)`} bodyClassName="p-0"
       actions={<>
-        <SearchBox value={query} onChange={setQuery} placeholder="Order, member or transaction" />
-        <select aria-label="Payment status" value={status} onChange={event => setStatus(event.target.value)} className={cn(fieldClass, 'w-auto py-1.5 text-[13px]')}>
+        <SearchBox value={filters.query} onChange={query => onFilters({ ...filters, query, page: 1 })} placeholder="Order, name, email or phone" />
+        <select aria-label="Payment status" value={filters.status} onChange={event => onFilters({ ...filters, status: event.target.value, page: 1 })} className={cn(fieldClass, 'w-auto py-1.5 text-[13px]')}>
           <option value="all">All statuses</option>
-          {statuses.map(item => <option key={item} value={item}>{humanize(item)}</option>)}
+          {['pending', 'pending_manual', 'paid', 'failed', 'refunded'].map(item => <option key={item} value={item}>{humanize(item)}</option>)}
         </select>
       </>}>
-      {loading && !payments ? <Loading label="Loading payments…" /> : !visible.length ? <Empty>{list.length ? 'No payments match these filters.' : 'No payments yet.'}</Empty> :
+      {error ? <div role="alert" className="flex flex-col items-center gap-3 px-4 py-10 text-sm text-red-700">
+        <p>Couldn’t load payments. {error}</p><DashButton onClick={onChanged}>Retry</DashButton>
+      </div> : loading ? <Loading label="Loading payments…" /> : !visible.length ? <Empty>{filters.query || filters.status !== 'all' ? 'No payments match these filters.' : 'No payments yet.'}</Empty> :
         <div className="max-h-[560px] overflow-auto">
           <table className="w-full min-w-[820px] border-collapse text-[13px]">
             <thead className="sticky top-0 z-10 bg-white"><tr>
@@ -444,11 +445,17 @@ function PaymentsTab({ payments, loading, onChanged, askConfirm }: {
             </tr></thead>
             <tbody>{visible.map(item => <tr key={item.id} className={cn('border-b border-[#f0f0f0] last:border-0 hover:bg-[#f8f9fa]', item.status === 'pending_manual' && 'bg-amber-50/40')}>
               <td className="px-3 py-2.5"><IdChip value={item.id} label="Order ID" /></td>
-              <td className="px-3 py-2.5"><IdChip value={item.userId} label="Member ID" profile /></td>
+              <td className="min-w-[230px] max-w-[320px] px-3 py-2.5">
+                <p dir="auto" className="break-words font-semibold text-slate-900">{item.member?.name || 'Member unavailable'}</p>
+                {item.member?.email && <a href={'mailto:' + item.member.email} className="mt-0.5 block break-all text-[12px] text-slate-600 hover:text-rose-700 hover:underline">{item.member.email}</a>}
+                {item.member?.phoneNumber && <a href={'tel:' + item.member.phoneNumber} className="mt-0.5 block text-[12px] text-slate-600 hover:text-rose-700 hover:underline">{item.member.phoneNumber}</a>}
+                {!item.member?.email && !item.member?.phoneNumber && <p className="mt-0.5 text-[12px] text-slate-500">No contact details</p>}
+                <div className="mt-1"><IdChip value={item.userId} label="Member ID" profile /></div>
+              </td>
               <td className="px-3 py-2.5 text-right tabular-nums">{item.quantity}</td>
               <td className="px-3 py-2.5 text-right font-medium tabular-nums">{taka(item.amount)}</td>
               <td className="max-w-[200px] whitespace-nowrap px-3 py-2.5 text-[12px] text-slate-600">{item.paidAt ? new Date(item.paidAt).toLocaleString('en-BD',{timeZone:'Asia/Dhaka',day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}) : 'Not verified'}</td>
-              <td className="px-3 py-2.5">{item.paymentId?.startsWith('manual:')?'Manual':item.paymentId?'bKash':'—'}</td>
+              <td className="px-3 py-2.5">{item.gateway==='eps'?`EPS${item.gatewayMode==='demo'?' (demo)':''}`:item.paymentId?.startsWith('manual:')?'Manual':item.gateway==='zinipay'?'ZiniPay':item.paymentId?'bKash':'—'}</td>
               <td className="max-w-[180px] px-3 py-2.5">{item.transactionId ? <span title={item.transactionId} className="block truncate font-mono text-[12px]">{item.transactionId}</span> : <span className="text-[#adb5bd]">—</span>}</td>
               <td className="px-3 py-2.5"><StatusBadge status={item.status} /></td>
               <td className="px-3 py-2.5"><div className="flex justify-end gap-1.5">
@@ -459,6 +466,25 @@ function PaymentsTab({ payments, loading, onChanged, askConfirm }: {
             </tr>)}</tbody>
           </table>
         </div>}
+      {!error && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-4 py-3">
+        <div className="flex flex-wrap items-center gap-3 text-[12px] text-slate-600">
+          <p aria-live="polite">{totalItems ? `${(page - 1) * filters.limit + 1}–${Math.min(page * filters.limit, totalItems)} of ${totalItems} orders` : '0 orders'}</p>
+          <label className="flex items-center gap-2">Rows per page
+            <select aria-label="Payment rows per page" value={filters.limit} onChange={event => onFilters({ ...filters, limit: Number(event.target.value), page: 1 })}
+              className={cn(fieldClass, 'w-auto py-1 text-[13px]')}>
+              {[10, 25, 50, 100].map(size => <option key={size} value={size}>{size}</option>)}
+            </select>
+          </label>
+          {fetching && <Loader2 size={13} className="animate-spin" aria-label="Updating payments" />}
+        </div>
+        <nav aria-label="Payment pagination" className="flex items-center gap-2">
+          <DashButton aria-label="Previous payment page" disabled={fetching || !payments?.hasPreviousPage}
+            onClick={() => onFilters({ ...filters, page: page - 1 })}><ChevronLeft size={14} /> Previous</DashButton>
+          <span className="text-[12px] tabular-nums text-slate-600">Page {page} of {totalPages}</span>
+          <DashButton aria-label="Next payment page" disabled={fetching || !payments?.hasNextPage}
+            onClick={() => onFilters({ ...filters, page: page + 1 })}>Next <ChevronRight size={14} /></DashButton>
+        </nav>
+      </div>}
     </Panel>
 
     <div ref={reversalRef}>
@@ -814,7 +840,7 @@ function PremiumTab({ settings, onSaved }: { settings?: Settings; onSaved: () =>
              onChange={event=>set(key,Number(event.target.value))} className={fieldClass} />
          </div>)}
         <div className="rounded-lg bg-blue-50 px-4 py-3">
-          <p className="text-[11px] font-bold text-blue-700">Premium bKash checkout total</p>
+          <p className="text-[11px] font-bold text-blue-700">Premium EPS checkout total</p>
           <p className="mt-1 text-[23px] font-bold text-blue-950">{formatPremiumFee(premiumTotal(premium))}</p>
           <p className="text-[11px] text-blue-800">Price + service charge · Never silently charge extra connections</p>
         </div>
@@ -973,8 +999,12 @@ function AuditTab({ audit, loading }: { audit?: Audit[]; loading: boolean }) {
 
 export default function ServicesManager({mode='all'}:{mode?:ServicesMode}) {
   const queryClient = useQueryClient();
+  const [paymentFilters, setPaymentFilters] = useState<PaymentFilters>({ page: 1, limit: 25, query: '', status: 'all' });
+  const [paymentSearch] = useDebounce(paymentFilters.query, 300);
+  const paymentParams = new URLSearchParams({ page: String(paymentFilters.page), limit: String(paymentFilters.limit), query: paymentSearch, status: paymentFilters.status }).toString();
   const staffSession = useQueryWrapper<{ role: string }>(['staff-access-me'], '/staff-access/me');
-  const paymentsQuery = useQueryWrapper<Payment[]>(['admin-payments'], '/platform/admin/payments');
+  const paymentsQuery = useQueryWrapper<PaymentPage>(['admin-payments', paymentParams], '/platform/admin/payments?' + paymentParams,
+    { refetchInterval: mode === 'payments' ? 30000 : false });
   const statsQuery = useQueryWrapper<Record<string, number>>(['upgrade-stats'], '/platform/admin/summary');
   const casesQuery = useQueryWrapper<Case[]>(['admin-service-cases'], '/platform/admin/cases');
   const settingsQuery = useQueryWrapper<Settings>(['platform-settings'], '/platform/admin/settings');
@@ -1031,7 +1061,7 @@ export default function ServicesManager({mode='all'}:{mode?:ServicesMode}) {
 
   const cases = casesQuery.data, payments = paymentsQuery.data;
   const openCases = (cases || []).filter(item => OPEN.has(item.status)).length;
-  const toVerify = (payments || []).filter(item => item.status === 'pending_manual').length;
+  const toVerify = payments?.pendingManualCount || 0;
   const refreshing = casesQuery.isFetching || paymentsQuery.isFetching || auditQuery.isFetching || statsQuery.isFetching;
   const tabs: { key: TabKey; label: string; icon: ReactNode; badge?: number }[] = [
     { key: 'requests', label: 'Requests', icon: <ClipboardList size={15} />, badge: openCases },
@@ -1076,7 +1106,8 @@ export default function ServicesManager({mode='all'}:{mode?:ServicesMode}) {
       actions={<DashButton tone="ghost-dark" disabled={refreshing} onClick={refreshActivity}>
         <RefreshCw size={14} className={refreshing?'animate-spin':''}/> Refresh
       </DashButton>}/>
-    <PaymentsTab payments={payments} loading={paymentsQuery.isLoading} onChanged={refreshActivity}
+    <PaymentsTab payments={payments} filters={paymentFilters} onFilters={setPaymentFilters}
+      loading={paymentsQuery.isLoading} fetching={paymentsQuery.isFetching} error={paymentsQuery.error?.message} onChanged={refreshActivity}
       askConfirm={setConfirm}/>
     <AlertDialog open={!!confirm} onOpenChange={open=>{if(!open)setConfirm(null);}}>
       <AlertDialogContent>

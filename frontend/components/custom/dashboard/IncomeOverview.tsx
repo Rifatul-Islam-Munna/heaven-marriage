@@ -7,9 +7,9 @@ import {cn} from '@/lib/utils';
 
 type IncomeBucket = {
   month:string; connectionGross:number; premiumGross:number; gross:number;
-  refunds:number; net:number; manualNet:number; bkashNet:number; payments:number;
+  refunds:number; net:number; manualNet:number; epsNet:number; zinipayNet:number; bkashNet:number; payments:number;
 };
-type IncomeTransaction = { id:string; source:'connections'|'premium'; method:'bKash'|'Manual'; event:'paid'|'refund';amount:number;at:string;reference:string };
+type IncomeTransaction = { id:string; source:'connections'|'premium'; method:'EPS'|'ZiniPay'|'bKash'|'Manual'; event:'paid'|'refund';amount:number;at:string;reference:string };
 type IncomeReport = {
   currency:'BDT'; timezone:'Asia/Dhaka'; month:string; previousMonth:string;
   current:IncomeBucket; previous:IncomeBucket; previousComparableNet:number;
@@ -81,6 +81,8 @@ export default function IncomeOverview(){
        <div className="rounded-xl border border-slate-200 bg-white p-4">
          <h3 className="text-sm font-bold text-slate-800">Payment method · This month</h3>
          <dl className="mt-2 space-y-1.5 text-sm">
+           <div className="flex justify-between gap-2"><dt className="text-gray-600">EPS (after refunds)</dt><dd className="font-semibold tabular-nums">{money(data.current.epsNet)}</dd></div>
+           <div className="flex justify-between gap-2"><dt className="text-gray-600">ZiniPay (after refunds)</dt><dd className="font-semibold tabular-nums">{money(data.current.zinipayNet)}</dd></div>
            <div className="flex justify-between gap-2"><dt className="text-gray-600">bKash (after refunds)</dt><dd className="font-semibold tabular-nums">{money(data.current.bkashNet)}</dd></div>
            <div className="flex justify-between gap-2"><dt className="text-gray-600">Manual verified (after refunds)</dt><dd className="font-semibold tabular-nums">{money(data.current.manualNet)}</dd></div>
            <div className="flex justify-between gap-2 border-t pt-1.5"><dt className="text-gray-600">Lifetime recorded net</dt><dd className="font-semibold tabular-nums">{money(data.allTime.net)}</dd></div>

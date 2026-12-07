@@ -6,9 +6,9 @@ import { Button } from "@/components/ui/button";
 import { Check } from "lucide-react";
 import { useQueryWrapper } from "@/api-hooks/react-query-wrapper";
 import { useCommonMutationApi } from "@/api-hooks/use-api-mutation";
-import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { initiateCheckoutEvent } from "@/lib/google-tag-manager";
+import { epsCheckoutUrl } from "@/lib/payment-checkout";
 
 interface Pricing {
   _id: string;
@@ -28,7 +28,6 @@ const toBanglaNumber = (num: number): string => {
 };
 
 const PricingSection = () => {
-  const router = useRouter();
   // Fetch all pricings
   const { data: allPricings = [], isLoading } = useQueryWrapper<Pricing[]>(
     ["public-pricings"],
@@ -47,8 +46,11 @@ const PricingSection = () => {
     url: "/user/Buy-packages",
     onSuccess: async (data) => {
       if (!data?.paymentUrl) return;
-      await initiateCheckoutEvent("connections").catch(() => {});
-      router.push(data?.paymentUrl);
+      try {
+        const url = epsCheckoutUrl(data.paymentUrl);
+        await initiateCheckoutEvent("connections").catch(() => {});
+        window.location.assign(url.href);
+      } catch { /* Reject untrusted payment destinations. */ }
     },
   });
 

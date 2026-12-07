@@ -9,6 +9,7 @@ import { useCommonMutationApi } from "@/api-hooks/use-api-mutation";
 import Link from "next/link";
 import PremiumOfferCard from "@/components/custom/profile/PremiumOfferCard";
 import { initiateCheckoutEvent } from "@/lib/google-tag-manager";
+import { epsCheckoutUrl } from "@/lib/payment-checkout";
 
 interface Pricing {
   _id: string;
@@ -43,16 +44,7 @@ const PricingPage = () => {
     onSuccess: async (data) => {
       if (!data?.paymentUrl) return;
       try {
-        const checkoutUrl = new URL(data.paymentUrl);
-        const trustedHost =
-          checkoutUrl.hostname === "secure.zinipay.com" && !checkoutUrl.port;
-        if (
-          checkoutUrl.protocol !== "https:" ||
-          !trustedHost ||
-          checkoutUrl.username ||
-          checkoutUrl.password
-        )
-          return;
+        const checkoutUrl = epsCheckoutUrl(data.paymentUrl);
         await initiateCheckoutEvent("connections").catch(() => {});
         window.location.assign(checkoutUrl.toString());
       } catch {

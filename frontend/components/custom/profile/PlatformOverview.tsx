@@ -7,8 +7,8 @@ import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { formatPremiumFee,premiumTotal, resolvePremiumSettings, type PremiumSettings } from "@/lib/premium-settings";
 import VerifyContact from "./VerifyContact";
-import { useState } from "react";
 import { initiateCheckoutEvent } from "@/lib/google-tag-manager";
+import { epsCheckoutUrl } from "@/lib/payment-checkout";
 type Summary = {
   journey: {
     created: boolean;
@@ -50,9 +50,10 @@ type Case = {
   transactionReference?: string;
 };
 export default function PlatformOverview() {
-  const { data, refetch } = useQueryWrapper<Summary>(
+  const { data } = useQueryWrapper<Summary>(
     ["platform-summary"],
     "/platform/summary",
+    { refetchInterval: query => query.state.data?.connections.payments.some(payment => payment.status === 'pending') ? 15000 : false },
   );
   const { data: cases, refetch: refreshCases } = useQueryWrapper<Case[]>(
     ["my-service-requests"],
@@ -66,8 +67,6 @@ export default function PlatformOverview() {
   // Admin master switch: when off, members see no premium card or membership label at all.
   const showPremium = !publicSettingsLoading && premium.visible;
   const premiumCases = cases?.filter((item) => item.kind === "premium") ?? [];
-  const [reference, setReference] = useState(""),
-    [method, setMethod] = useState("bkash");
   const apply = useCommonMutationApi({
     url: "/platform/request/premium",
     method: "POST",
@@ -77,22 +76,13 @@ export default function PlatformOverview() {
   const checkout = useCommonMutationApi<{ paymentUrl: string }>({
     url: "/platform/premium/checkout",
     method: "POST",
-    successMessage: "bKash payment started",
+    successMessage: "EPS payment started",
     onSuccess: async (payment) => {
-      if (payment?.paymentUrl && /^https:\/\//.test(payment.paymentUrl)) {
+      if (payment?.paymentUrl) {
+        const url = epsCheckoutUrl(payment.paymentUrl);
         await initiateCheckoutEvent("premium").catch(() => {});
-        window.location.assign(payment.paymentUrl);
+        window.location.assign(url.href);
       }
-    },
-  });
-  const pay = useCommonMutationApi({
-    url: "/platform/premium-payment",
-    method: "POST",
-    successMessage: "Payment submitted for verification",
-    onSuccess: () => {
-      setReference("");
-      refreshCases();
-      refetch();
     },
   });
   if (!data) return null;
@@ -100,52 +90,6 @@ export default function PlatformOverview() {
     <div className="space-y-5 mb-6">
       <VerifyContact />
       {/* Lifecycle & completion are shown once in BiodataProgressPanel above. */}
-      <Card className="shadow-none border-pink-100">
-        <CardHeader>
-          <CardTitle>My Connections</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <div className="grid grid-cols-3 gap-3 text-center">
-            {[
-              ["Total", data.connections.total],
-              ["Used", data.connections.used],
-              ["Remaining", data.connections.remaining],
-            ].map(([k, v]) => (
-              <div key={k} className="rounded bg-pink-50 p-3">
-                <p className="text-xs">{k}</p>
-                <strong>{v}</strong>
-              </div>
-            ))}
-          </div>
-          <Link href="/pricing" className="text-pink-600 underline">
-            কানেকশন প্যাকেজ দেখুন
-          </Link>
-          {data.connections.history
-            .slice(-10)
-            .reverse()
-            .map((h, i) => (
-              <div
-                key={h.id || h.profileId + String(i)}
-                className="text-sm flex justify-between border-b py-2"
-              >
-                <Link
-                  href={`/biodata/${h.profileId}`}
-                  className="text-pink-600 underline"
-                >
-                  বায়োডাটা দেখুন
-                </Link>
-                <span>
-                  {h.status} · {new Date(h.createdAt).toLocaleDateString()}
-                </span>
-              </div>
-            ))}
-          {data.connections.payments.map((p) => (
-            <div key={p.id} className="text-sm border-b py-2">
-              {p.packageName} · ৳{p.amount} · {p.status}
-            </div>
-          ))}
-        </CardContent>
-      </Card>
       {showPremium && (premium.enabled || premiumCases.length > 0 || data.accountType==='premium') && <Card data-premium-card data-premium-offer={data.accountType!=='premium'?'true':undefined}
         className="shadow-none border-blue-200 bg-gradient-to-br from-white via-white to-blue-50/60">
         <CardHeader>
@@ -168,7 +112,7 @@ export default function PlatformOverview() {
           <div className="flex flex-wrap gap-2">
               <Button disabled={checkout.isPending}
                 onClick={() => checkout.mutate({})}>
-                {checkout.isPending ? 'পেমেন্ট চালু হচ্ছে…' : `bKash-এ ${formatPremiumFee(premiumTotal(premium))} পেমেন্ট করুন`}
+                {checkout.isPending ? 'পেমেন্ট চালু হচ্ছে…' : `EPS-এ ${formatPremiumFee(premiumTotal(premium))} পেমেন্ট করুন`}
               </Button>
               <Button variant="outline" disabled={apply.isPending || data.completion.percentage < 100}
                 onClick={() => apply.mutate({})}>
@@ -176,7 +120,7 @@ export default function PlatformOverview() {
               </Button>
             </div>
           {data.completion.percentage < 100 && <p className="text-xs font-medium text-amber-800">
-            আপনি এখনই bKash দিয়ে Premium কিনতে পারবেন। বায়োডাটার বাকি তথ্য পরে সম্পূর্ণ করতে পারবেন।
+            আপনি এখনই EPS দিয়ে Premium কিনতে পারবেন। বায়োডাটার বাকি তথ্য পরে সম্পূর্ণ করতে পারবেন।
           </p>}
           </>}
           {data.accountType==='premium' && data.premiumService && <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
@@ -196,34 +140,9 @@ export default function PlatformOverview() {
                     {formatPremiumFee(c.fee ?? premiumTotal(premium))} পেমেন্টের আগে বিস্তারিত জানুন।
                     {premium.contactPhone && <> কল: <a href={'tel:' + premium.contactPhone} className="underline">{premium.contactPhone}</a></>}
                   </p>
-                  <select
-                    aria-label="Payment method"
-                    value={method}
-                    onChange={(e) => setMethod(e.target.value)}
-                    className="border rounded p-2"
-                  >
-                    <option value="bkash">bKash</option>
-                    <option value="nagad">Nagad</option>
-                    <option value="rocket">Rocket</option>
-                  </select>
-                  <input
-                    aria-label="Transaction reference"
-                    value={reference}
-                    onChange={(e) => setReference(e.target.value)}
-                    placeholder="Transaction reference"
-                    className="border rounded p-2 w-full"
-                  />
-                  <Button
-                    disabled={!reference || pay.isPending}
-                    onClick={() =>
-                      pay.mutate({
-                        id: c.id,
-                        method,
-                        transactionReference: reference,
-                      })
-                    }
-                  >
-                    যাচাইয়ের জন্য জমা দিন
+                  <Button disabled={checkout.isPending || !premium.enabled}
+                    onClick={() => checkout.mutate({})}>
+                    EPS পেমেন্ট করুন
                   </Button>
                 </div>
               )}

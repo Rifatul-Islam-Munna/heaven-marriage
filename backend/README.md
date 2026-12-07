@@ -25,6 +25,62 @@
 
 [Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
 
+## EPS payments
+
+All new connection and Premium payments use EPS hosted checkout. Existing ZiniPay
+orders retain their original verification path.
+
+Backend configuration loads environment variables first, then `.env`, then the
+ignored `.env.eps.local`. Use `.env.eps.example` as the configuration template.
+The supplied sandbox and live credentials are installed only in `.env.eps.local`.
+The local mode remains demo until explicitly changed.
+
+- `EPS_MODE=demo` selects `EPS_DEMO_USERNAME`, `EPS_DEMO_PASSWORD`,
+  `EPS_DEMO_HASH_KEY`, `EPS_DEMO_MERCHANT_ID`, and `EPS_DEMO_STORE_ID`.
+- `EPS_MODE=live` selects the corresponding five `EPS_LIVE_*` variables. Populate
+  all five with production merchant credentials and restart the backend. A mode
+  switch never falls back to credentials from the other environment.
+- `FRONTEND_URL` and `BACKEND_URL` set browser return and API callback origins.
+  Optional `EPS_FRONTEND_URL` and `EPS_BACKEND_URL` override these for payments.
+  Live URLs must use public HTTPS. Demo accepts localhost for a browser running
+  on the same computer; remote browsers need a public HTTPS staging URL or tunnel.
+- Live checkout requires the member's name, email and phone number, as specified
+  by V5. Missing contact details produce an actionable profile-completion error.
+- Keep sandbox and production databases separate. Demo payments can activate test
+  member benefits but are excluded from the verified income report.
+
+EPS redirects to `GET` or `POST /user/eps-payment-callback/:purpose/:orderId/:outcome`.
+Our order binding is in the path so EPS can append its query string safely.
+The server ignores the supplied payment status and outcome, verifies
+the original merchant transaction with EPS, matches its reference and amount,
+then atomically credits the member once. The browser result page polls the
+authenticated order status and refreshes the member's account after settlement.
+
+Reconciliation starts automatically with the backend, checks up to 25 due orders
+per payment type, and retries with backoff from one minute to one hour. It recovers
+payments even when the browser closes or a redirect is lost. Pending orders remain
+eligible; failed EPS orders are rechecked for seven days and may still recover
+through later callbacks or authenticated status checks. Refunded orders never
+reactivate. Retain both credential sets to reconcile outstanding orders after a
+mode switch. Newly created sandbox sessions can report `Cancel` while payable,
+so provider failures receive a 15-minute grace period before local failure status.
+
+Validation without an application build or lint:
+
+```powershell
+npm test -- --runInBand --testPathPatterns="eps|zinipay|admin-income|platform.integration|user.controller"
+node scripts/verify-eps.cjs
+node scripts/verify-eps.cjs --initialize
+node scripts/verify-eps.cjs --live --auth-only
+```
+
+The network smoke test requires demo mode, creates an unpaid BDT 1 sandbox session,
+and verifies the returned merchant reference and amount. It does not complete a
+wallet/card payment. Complete a sandbox payment through the returned checkout URL
+against the running application to verify the external browser return end to end.
+The live auth-only command obtains a token without creating or charging a payment
+and does not change the configured mode of the running application.
+
 ## Project setup
 
 ```bash

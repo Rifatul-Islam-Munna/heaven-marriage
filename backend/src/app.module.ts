@@ -33,6 +33,7 @@ import {MemberAdminColumnsModule} from './member-admin-columns/member-admin-colu
     }]),
     ConfigModule.forRoot({
       isGlobal: true,
+      envFilePath: ['.env', '.env.eps.local'],
     }),
     JwtModule.register({
       global: true,

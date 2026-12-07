@@ -53,8 +53,8 @@ const PaymentSuccessContent = () => {
       }
 
       attempts += 1;
-      if (!cancelled && attempts < 12) {
-        timeout = window.setTimeout(verify, 5000);
+      if (!cancelled) {
+        timeout = window.setTimeout(verify, attempts < 12 ? 5000 : 30000);
       }
     };
 
@@ -97,7 +97,7 @@ const PaymentSuccessContent = () => {
       : "আপনার পেমেন্ট সফলভাবে যাচাই হয়েছে। এখন আপনি আপনার কানেকশন ব্যবহার করতে পারবেন।"
     : isFailed
       ? "এই পেমেন্টটি সম্পন্ন হয়েছে বলে আমরা নিশ্চিত হতে পারিনি। কোনো সুবিধা সক্রিয় করা হয়নি। প্রয়োজনে আবার চেষ্টা করুন।"
-      : "ZiniPay থেকে পেমেন্টের অবস্থা যাচাই করা হচ্ছে। অনুগ্রহ করে অপেক্ষা করুন এবং এই সময়ে আরেকটি পেমেন্ট করবেন না।";
+      : "EPS থেকে পেমেন্টের অবস্থা যাচাই করা হচ্ছে। অনুগ্রহ করে অপেক্ষা করুন এবং এই সময়ে আরেকটি পেমেন্ট করবেন না।";
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-pink-50 via-white to-pink-50 flex items-center justify-center p-4">

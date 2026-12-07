@@ -14,7 +14,7 @@ import { useQueryWrapper } from "@/api-hooks/react-query-wrapper";
 import { User } from "@/@types/user";
 import { currentBiodataStage,profileCompletion as completionPercentage } from "@/lib/biodata-status";
 
-const SidebarHeader = () => {
+const SidebarHeader = ({ isMember }: { isMember: boolean }) => {
   const { toggleSidebar } = useSidebar();
   const pathname = usePathname();
   const mobileLinks = [
@@ -22,6 +22,7 @@ const SidebarHeader = () => {
     {href:"/profile/my-profile",label:"বায়োডাটা গেম"},
     {href:"/profile/matches",label:"স্মার্ট ম্যাচ"},
     {href:"/profile/recommendations",label:"সুপারিশ"},
+    {href:"/profile/purchase-history",label:"Purchase history"},
     {href:"/profile/settings",label:"সেটিংস"},
   ] as const;
 
@@ -39,7 +40,7 @@ const SidebarHeader = () => {
         <span className="hidden text-sm font-semibold sm:inline">মেনু</span>
       </button>
       <nav aria-label="মোবাইল প্রোফাইল নেভিগেশন" className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overscroll-x-contain md:hidden">
-        {mobileLinks.map(item=><Link key={item.href} href={item.href}
+        {mobileLinks.filter(item => isMember || item.href !== "/profile/purchase-history").map(item=><Link key={item.href} href={item.href}
           aria-current={pathname===item.href?"page":undefined}
           className={`shrink-0 rounded-full px-3 py-2 text-xs font-semibold whitespace-nowrap ${pathname===item.href?"bg-pink-600 text-white":"bg-pink-50 text-pink-800"}`}>
           {item.label}
@@ -94,7 +95,8 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
             },
             ...(user?.role === "user"
               ? [{ title: "স্মার্ট ম্যাচিং", url: "/profile/matches" },
-                  { title: "এজেন্সির সুপারিশ", url: "/profile/recommendations" }]
+                  { title: "এজেন্সির সুপারিশ", url: "/profile/recommendations" },
+                  { title: "Purchase history", url: "/profile/purchase-history" }]
               : []),
             {
               title: "আমার সংযোগ",
@@ -130,7 +132,7 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
     <SidebarProvider defaultOpen={false}>
       <AppSidebar data={sidebarData} />
       <SidebarInset className="w-full min-w-0">
-        <SidebarHeader />
+        <SidebarHeader isMember={user?.role === "user"} />
         <div className="flex min-w-0 flex-1 flex-col gap-4">{children}</div>
       </SidebarInset>
     </SidebarProvider>

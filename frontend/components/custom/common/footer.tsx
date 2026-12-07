@@ -151,7 +151,16 @@ export default function Footer() {
           </section>
         </div>
 
-        <div className="mt-10 border-t border-slate-500/30 pt-5 lg:mt-12">
+        <section aria-label="Payment methods verified by EPS" className="mt-10 border-t border-slate-500/30 pt-6 lg:mt-12">
+          <picture>
+            <source media="(min-width: 768px)" srcSet="/Footer-Desktop-Dark-Version.png.png" width={7832} height={402} />
+            <Image src="/Footer-Mobile-Dark-Version.png" width={4327} height={760}
+              alt="Pay with supported cards, mobile wallets and internet banking. Verified by EPS Easy Payment System."
+              unoptimized loading="lazy" className="block h-auto w-full rounded-lg" />
+          </picture>
+        </section>
+
+        <div className="mt-6 border-t border-slate-500/30 pt-5">
           <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
             <PolicyLinks className="gap-x-6 gap-y-2 text-[13px] font-medium"
               linkClassName="text-slate-300 transition-colors hover:text-white focus-visible:rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300" />

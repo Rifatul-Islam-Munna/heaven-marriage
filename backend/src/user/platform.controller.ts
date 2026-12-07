@@ -27,6 +27,8 @@ import { Roles } from '../lib/roles.decorator';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { completion } from './profile-rules';
 import { QuestionConfigService } from '../profile-questions/question-config.service';
+import { listAdminPayments } from './admin-payments';
+import { memberPurchaseHistory } from './purchase-history';
 @Controller('platform')
 @UseGuards(AuthGuard, ThrottlerGuard)
 export class PlatformController {
@@ -72,6 +74,13 @@ export class PlatformController {
   }
   @Get('connections') connections(@Req() r: ExpressRequest) {
     return this.service.connections(r.user.id);
+  }
+  @Get('purchase-history')
+  @UseGuards(RolesGuard)
+  @Roles(UserType.USER)
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
+  purchaseHistory(@Req() r: ExpressRequest, @Query() query: Record<string, unknown>) {
+    return memberPurchaseHistory(this.db, r.user.id, query);
   }
   // Smart matches are a self-service MEMBER feature, never an admin tool.
   // AuthGuard loads the current DB role; RolesGuard rejects staff/admin roles.
@@ -149,38 +158,13 @@ export class PlatformController {
     return this.service.createPremiumPayment(r.user.id);
   }
 
-  @Post('premium-payment') async premiumPayment(
-    @Req() r: ExpressRequest,
-    @Body() p: any,
-  ) {
-    const c = await this.db.collection('service_cases').findOne({
-      id: p.id,
-      userId: r.user.id,
-      kind: 'premium',
-      status: 'payment_pending',
-    });
-    if (!c)
-      throw new BadRequestException(
-        'Please wait for the team to verify your application.',
-      );
-    if (
-      !p.transactionReference ||
-      !['bkash', 'nagad', 'rocket'].includes(p.method)
-    )
-      throw new BadRequestException(
-        'Payment method and transaction reference are required',
-      );
-    await this.db.collection('service_cases').updateOne(
-      { id: c.id, status: 'payment_pending' },
-      {
-        $set: {
-          transactionReference: String(p.transactionReference).slice(0, 100),
-          method: p.method,
-          paymentSubmittedAt: new Date(),
-        },
-      },
-    );
-    return { message: 'Payment information submitted for admin verification' };
+  // Compatibility for older clients: all new payments use EPS checkout.
+  @Post('premium-payment')
+  @UseGuards(RolesGuard)
+  @Roles(UserType.USER)
+  @Throttle({ default: { limit: 4, ttl: 600000 } })
+  premiumPayment(@Req() r: ExpressRequest, @Body() _payload: unknown) {
+    return this.service.createPremiumPayment(r.user.id);
   }
   @Get('admin/cases')
   @UseGuards(RolesGuard)
@@ -459,12 +443,7 @@ export class PlatformController {
   @Get('admin/payments')
   @UseGuards(RolesGuard)
   @DashboardPermission('upgrades')
-  payments() {
-    return this.db
-      .collection('connection_orders')
-      .find({})
-      .sort({ createdAt: -1 })
-      .limit(200)
-      .toArray();
+  payments(@Query() query: Record<string, unknown>) {
+    return listAdminPayments(this.db, this.users, query);
   }
 }

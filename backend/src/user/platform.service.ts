@@ -15,6 +15,7 @@ import { Connection, Model, Types } from 'mongoose';
 import { randomUUID } from 'node:crypto';
 import { User, UserDocument, UserType } from './entities/user.entity';
 import { ZiniPayService, type ZiniPayVerification } from './zinipay.service';
+import { EpsService, EpsRequestError, type EpsMode, type EpsPurpose } from './eps.service';
 import { MessagingService } from './messaging.service';
 import { completion, publicProfile, visibleFilter, PROFILE_FIELDS } from './profile-rules';
 import {describeProfileCompletion} from './profile-completion-snapshot';
@@ -37,8 +38,15 @@ export class PlatformService implements OnModuleInit {
     private messages: MessagingService,
     private questionConfig: QuestionConfigService,
     private sms?: SmsService,
+    private eps?: EpsService,
   ) {}
   async onModuleInit() {
+    for (const name of ['connection_orders', 'premium_orders']) {
+      await this.db.collection(name).createIndex({ gateway: 1, status: 1, nextVerificationAt: 1 });
+      await this.db.collection(name).createIndex({ id: 1 }, {
+        unique: true, partialFilterExpression: { id: { $type: 'string' } },
+      });
+    }
     await this.db.collection('premium_orders').createIndex(
       { paymentId: 1 }, { unique: true, partialFilterExpression: { paymentId: { $type: 'string' } } },
     );
@@ -371,12 +379,12 @@ export class PlatformService implements OnModuleInit {
     );
     const filter = { userId: actor, id: orderId };
     const order = await orders.findOne(filter, {
-      projection: { _id: 0, id: 1, paymentId: 1, status: 1, paidAt: 1 },
+      projection: { _id: 0, id: 1, paymentId: 1, status: 1, paidAt: 1, gateway: 1 },
     });
     if (!order) throw new NotFoundException('Payment order unavailable');
 
     if (
-      order.status === 'pending' &&
+      (order.status === 'pending' || (order.gateway === 'eps' && order.status === 'failed')) &&
       typeof order.paymentId === 'string' &&
       order.paymentId
     ) {
@@ -385,7 +393,7 @@ export class PlatformService implements OnModuleInit {
       const claim = await orders.updateOne(
         {
           ...filter,
-          status: 'pending',
+          status: order.status,
           paymentId: order.paymentId,
           $or: [
             { lastVerificationAt: { $exists: false } },
@@ -426,9 +434,9 @@ export class PlatformService implements OnModuleInit {
       throw new BadRequestException(
         'Premium registration is currently unavailable',
       );
-    if (!this.ziniPay.isConfigured())
+    if (!this.eps?.isConfigured())
       throw new BadRequestException(
-        'Online ZiniPay checkout is not configured yet',
+        'Online EPS checkout is not configured yet',
       );
     const member = await this.users.findById(actor).lean();
     if (!member || member.role !== UserType.USER)
@@ -464,13 +472,17 @@ export class PlatformService implements OnModuleInit {
     if (!Number.isSafeInteger(amount) || amount < 1)
       throw new BadRequestException('Invalid premium fee');
     const id = randomUUID();
+    const paymentId = this.eps.newTransactionId();
     await this.db.collection('premium_orders').insertOne({
       id,
       userId: actor,
       caseId,
       amount,
       currency: 'BDT',
-      gateway: 'zinipay',
+      gateway: 'eps',
+      gatewayMode: this.eps.mode,
+      gatewayMerchantId: this.eps.merchantId(),
+      paymentId,
       premiumSnapshot: settings,
       status: 'pending',
       createdAt: new Date(),
@@ -478,40 +490,98 @@ export class PlatformService implements OnModuleInit {
     try {
       const member = await this.users
         .findById(actor)
-        .select('name email')
+        .select('name email phoneNumber address')
         .lean();
-      const payment = await this.ziniPay.createInvoice(amount, id, 'premium', {
+      const payment = await this.eps.createInvoice(amount, id, 'premium', {
         name: member?.name || undefined,
         email: member?.email || undefined,
-      });
+        phone: member?.phoneNumber,
+        address: member?.address?.presentAddress,
+        city: member?.address?.district,
+      }, paymentId);
       if (!payment.paymentId || !payment.paymentUrl)
-        throw new Error('Missing ZiniPay checkout URL');
+        throw new EpsRequestError('Missing EPS checkout URL', true);
       await this.db
         .collection('premium_orders')
-        .updateOne({ id }, { $set: { paymentId: payment.paymentId } });
+        .updateOne({ id }, { $set: { gatewayTransactionId: payment.gatewayTransactionId } });
       return payment;
     } catch (error) {
       await this.db
         .collection('premium_orders')
-        .updateOne({ id }, { $set: { status: 'failed' } });
+        .updateOne({ id, status: 'pending' }, { $set: {
+          status: error instanceof EpsRequestError && error.retryable ? 'pending' : 'failed',
+        } });
       if (error instanceof BadRequestException) throw error;
       throw new BadRequestException(
-        'Unable to start ZiniPay premium checkout. Try again later.',
+        'Unable to start EPS premium checkout. Check payment status before trying again.',
       );
     }
   }
 
-  /** Verify the invoice directly with ZiniPay; never trust browser/webhook status. */
+  private async verifyOrder(order: any): Promise<ZiniPayVerification> {
+    if (order.gateway === 'eps') {
+      if (!this.eps || !['demo', 'live'].includes(order.gatewayMode) || !order.gatewayMerchantId)
+        throw new Error('EPS order configuration missing');
+      return this.eps.verifyInvoice(order.paymentId, order.gatewayMode, order.gatewayMerchantId);
+    }
+    if (order.gateway && order.gateway !== 'zinipay') throw new Error('Unsupported payment gateway');
+    return this.ziniPay.verifyInvoice(order.paymentId);
+  }
+
+  async epsCallback(orderId: string, purpose: string) {
+    if (typeof orderId !== 'string' || !orderId || orderId.length > 150 ||
+      !['premium', 'connections'].includes(purpose)) throw new BadRequestException('Invalid EPS order reference');
+    const order = await this.db.collection(purpose === 'premium' ? 'premium_orders' : 'connection_orders')
+      .findOne({ id: orderId, gateway: 'eps' });
+    if (!order || !this.eps || !['demo', 'live'].includes(order.gatewayMode))
+      throw new NotFoundException('EPS order unavailable');
+    try {
+      if (purpose === 'premium') await this.executePremiumPayment(order.paymentId);
+      else await this.executePayment(order.paymentId);
+    } catch {
+      this.logger.warn('EPS callback settlement deferred to reconciliation');
+    }
+    return this.eps.resultUrl(orderId, purpose as EpsPurpose, order.gatewayMode as EpsMode);
+  }
+
+  /** Recover payments even if the browser closes or a callback never arrives. */
+  async reconcileEpsPayments() {
+    if (!this.eps) return;
+    for (const purpose of ['connections', 'premium'] as const) {
+      const orders = this.db.collection(purpose === 'premium' ? 'premium_orders' : 'connection_orders');
+      const now = new Date();
+      const due = { gateway: 'eps', paymentId: { $type: 'string' }, $and: [
+        { $or: [{ status: 'pending' }, { status: 'failed', createdAt: { $gte: new Date(now.getTime() - 7 * 86400000) } }] },
+        { $or: [{ nextVerificationAt: { $exists: false } }, { nextVerificationAt: { $lte: now } }] },
+      ] };
+      const pending = await orders.find(due).sort({ lastVerificationAt: 1 }).limit(25).toArray();
+      for (const order of pending) {
+        const claim = await orders.updateOne({ ...due, id: order.id }, { $set: {
+          lastVerificationAt: now,
+          nextVerificationAt: new Date(now.getTime() + Math.min(3600000, 60000 * 2 ** Math.min(6, order.verificationAttempts || 0))),
+        }, $inc: { verificationAttempts: 1 } });
+        if (!claim.modifiedCount) continue;
+        try {
+          if (purpose === 'premium') await this.executePremiumPayment(order.paymentId);
+          else await this.executePayment(order.paymentId);
+        } catch {
+          this.logger.warn('EPS settlement retry deferred');
+        }
+      }
+    }
+  }
+
+  /** Verify with the order's original gateway and environment; callback status is untrusted. */
   async executePremiumPayment(paymentId: string) {
     if (!paymentId || paymentId.length > 150) return { success: false };
     const orders = this.db.collection('premium_orders');
     const order = await orders.findOne({ paymentId });
     if (!order || order.status === 'refunded') return { success: false };
     if (order.status === 'paid') return { success: true };
-    if (order.status !== 'pending') return { success: false };
+    if (order.status !== 'pending' && !(order.gateway === 'eps' && order.status === 'failed')) return { success: false };
     let result: ZiniPayVerification;
     try {
-      result = await this.ziniPay.verifyInvoice(paymentId);
+      result = await this.verifyOrder(order);
     } catch {
       return { success: false, retryable: true };
     }
@@ -524,6 +594,10 @@ export class PlatformService implements OnModuleInit {
 
     const paymentStatus = String(result?.status || '').toUpperCase();
     if (paymentStatus === 'FAILED') {
+      // EPS reports Cancel for newly initialized, still payable sessions.
+      // Do not make that default status terminal while checkout may be open.
+      if (order.gateway === 'eps' && new Date(order.createdAt).getTime() > Date.now() - 15 * 60000)
+        return { success: false, retryable: true };
       await orders.updateOne(
         { paymentId, status: 'pending' },
         { $set: { status: 'failed', failedAt: new Date() } },
@@ -534,7 +608,7 @@ export class PlatformService implements OnModuleInit {
       return { success: false, retryable: true };
 
     const snapshot = resolvePremiumSettings(order.premiumSnapshot);
-    const entitlement = premiumEntitlement(snapshot, new Date(), 'zinipay');
+    const entitlement = premiumEntitlement(snapshot, new Date(), order.gateway === 'eps' ? 'eps' : 'zinipay');
     const included = snapshot.includedConnections;
     const update = await this.users.collection.updateOne(
       {
@@ -568,16 +642,6 @@ export class PlatformService implements OnModuleInit {
       creditedPaymentIds: paymentId,
     });
     if (!member) return { success: false };
-    await orders.updateOne(
-      { paymentId, status: 'pending' },
-      {
-        $set: {
-          status: 'paid',
-          transactionId: String(result.transaction_id || paymentId),
-          paidAt: new Date(),
-        },
-      },
-    );
     await this.db
       .collection('service_cases')
       .updateOne(
@@ -590,7 +654,7 @@ export class PlatformService implements OnModuleInit {
         {
           $set: {
             status: 'active',
-            method: 'zinipay',
+            method: order.gateway === 'eps' ? 'eps' : 'zinipay',
             transactionReference: String(result.transaction_id || paymentId),
             paymentId,
             fee: order.amount,
@@ -599,12 +663,24 @@ export class PlatformService implements OnModuleInit {
           },
         },
       );
+    // The order remains retryable until both the entitlement and case are saved.
+    await orders.updateOne(
+      { paymentId, status: order.gateway === 'eps' ? { $in: ['pending', 'failed'] } : 'pending' },
+      {
+        $set: {
+          status: 'paid',
+          transactionId: String(result.transaction_id || paymentId),
+          paidAt: new Date(),
+        },
+      },
+    );
     if (update.modifiedCount)
-      await this.audit(order.userId, 'premium.zinipay.activated', order.id);
+      await this.audit(order.userId, `premium.${order.gateway === 'eps' ? 'eps' : 'zinipay'}.activated`, order.id);
     return { success: true };
   }
 
   async createPayment(actor: string, pkgId: string) {
+    if (!this.eps?.isConfigured()) throw new BadRequestException('Online EPS checkout is not configured yet');
     const p = await this.db
       .collection('pricings')
       .findOne({ _id: this.oid(pkgId), disabled: { $ne: true } });
@@ -618,6 +694,7 @@ export class PlatformService implements OnModuleInit {
     if (!Number.isFinite(amount) || amount <= 0)
       throw new BadRequestException('Invalid package price');
     const id = randomUUID();
+    const paymentId = this.eps.newTransactionId();
     await this.db.collection('connection_orders').insertOne({
       id,
       userId: actor,
@@ -626,7 +703,10 @@ export class PlatformService implements OnModuleInit {
       quantity: p.numberOfConnections,
       amount,
       currency: 'BDT',
-      gateway: 'zinipay',
+      gateway: 'eps',
+      gatewayMode: this.eps.mode,
+      gatewayMerchantId: this.eps.merchantId(),
+      paymentId,
       validityDays: p.validityDays || null,
       status: 'pending',
       createdAt: new Date(),
@@ -634,48 +714,53 @@ export class PlatformService implements OnModuleInit {
     try {
       const member = await this.users
         .findById(actor)
-        .select('name email')
+        .select('name email phoneNumber address')
         .lean();
-      const payment = await this.ziniPay.createInvoice(
+      const payment = await this.eps.createInvoice(
         amount,
         id,
         'connections',
         {
           name: member?.name || undefined,
           email: member?.email || undefined,
+          phone: member?.phoneNumber,
+          address: member?.address?.presentAddress,
+          city: member?.address?.district,
         },
+        paymentId,
       );
       if (!payment.paymentId || !payment.paymentUrl)
-        throw new Error('ZiniPay service unavailable');
+        throw new EpsRequestError('Missing EPS checkout URL', true);
       await this.db
         .collection('connection_orders')
-        .updateOne({ id }, { $set: { paymentId: payment.paymentId } });
+        .updateOne({ id }, { $set: { gatewayTransactionId: payment.gatewayTransactionId } });
       return payment;
     } catch (e) {
-      const reason = e instanceof Error ? e.message : String(e);
+      const reason = e instanceof EpsRequestError ? e.message : 'EPS checkout could not be completed';
       this.logger.error(
-        `Connection package payment creation failed orderId=${id} packageId=${pkgId} amount=${amount} gateway=zinipay reason=${reason.slice(0, 700)}`,
-        e instanceof Error ? e.stack : undefined,
+        `Connection package payment creation failed orderId=${id} gateway=eps reason=${reason}`,
       );
       await this.db
         .collection('connection_orders')
         .updateOne(
-          { id },
-          { $set: { status: 'failed', paymentFailure: { gateway: 'zinipay', reason: reason.slice(0, 700), failedAt: new Date() } } },
+          { id, status: 'pending' },
+          { $set: { status: e instanceof EpsRequestError && e.retryable ? 'pending' : 'failed',
+            paymentFailure: { gateway: 'eps', reason, failedAt: new Date() } } },
         );
       if (e instanceof BadRequestException) throw e;
-      throw new BadRequestException('Unable to create payment. Please retry. Check backend logs for the ZiniPay failure reason.');
+      throw new BadRequestException('Unable to create payment. Check payment status before trying again.');
     }
   }
   async executePayment(paymentId: string) {
+    if (!paymentId || paymentId.length > 150) return { success: false };
     const orders = this.db.collection('connection_orders'),
       order = await orders.findOne({ paymentId });
     if (!order || order.status === 'refunded') return { success: false };
     if (order.status === 'paid') return { success: true };
-    if (order.status !== 'pending') return { success: false };
+    if (order.status !== 'pending' && !(order.gateway === 'eps' && order.status === 'failed')) return { success: false };
     let result: ZiniPayVerification;
     try {
-      result = await this.ziniPay.verifyInvoice(paymentId);
+      result = await this.verifyOrder(order);
     } catch {
       return { success: false, retryable: true };
     }
@@ -687,6 +772,8 @@ export class PlatformService implements OnModuleInit {
       return { success: false };
     const paymentStatus = String(result?.status || '').toUpperCase();
     if (paymentStatus === 'FAILED') {
+      if (order.gateway === 'eps' && new Date(order.createdAt).getTime() > Date.now() - 15 * 60000)
+        return { success: false, retryable: true };
       await orders.updateOne(
         { paymentId, status: 'pending' },
         { $set: { status: 'failed', failedAt: new Date() } },
@@ -723,7 +810,7 @@ export class PlatformService implements OnModuleInit {
     });
     if (!credited) return { success: false };
     await orders.updateOne(
-      { paymentId, status: { $ne: 'refunded' } },
+      { paymentId, status: order.gateway === 'eps' ? { $in: ['pending', 'failed'] } : 'pending' },
       {
         $set: {
           status: 'paid',
@@ -1317,7 +1404,7 @@ export class PlatformService implements OnModuleInit {
   }
   /** Finance overview: only confirmed settled orders are revenue; pending and credits are not. */
   async adminIncome() {
-    const projection={_id:0,id:1,status:1,amount:1,currency:1,paidAt:1,refundedAt:1,paymentId:1,gateway:1,transactionId:1,refundReference:1};
+    const projection={_id:0,id:1,status:1,amount:1,currency:1,paidAt:1,refundedAt:1,paymentId:1,gateway:1,gatewayMode:1,transactionId:1,refundReference:1};
     const [connections,premium]=await Promise.all([
       this.db.collection('connection_orders').find({status:{$in:['paid','refunded']}},{projection}).toArray(),
       this.db.collection('premium_orders').find({status:{$in:['paid','refunded']}},{projection}).toArray(),

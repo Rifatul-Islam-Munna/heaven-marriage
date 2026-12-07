@@ -51,7 +51,9 @@ const api=http.createServer(async(req,res)=>{
  }
  if(route==='/platform/admin/premium-members')return respond(res,200,{members:[],total:0,page:1,limit:20});
  if(route==='/platform/admin/income')return respond(res,200,income);
- if(route==='/platform/admin/payments'||route==='/platform/admin/cases'||route==='/platform/admin/audit')
+ if(route==='/platform/admin/payments')return respond(res,200,{data:[],page:1,limit:25,totalItems:0,totalPages:1,
+   hasNextPage:false,hasPreviousPage:false,paidTotal:0,pendingManualCount:0});
+ if(route==='/platform/admin/cases'||route==='/platform/admin/audit')
    return respond(res,200,[]);
  if(route==='/platform/admin/summary')return respond(res,200,{});
  if(route==='/public/settings')return respond(res,200,{policies:{},premium:{}});

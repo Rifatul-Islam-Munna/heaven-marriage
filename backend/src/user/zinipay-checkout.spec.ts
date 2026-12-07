@@ -2,7 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import { PlatformService } from './platform.service';
 import { UserType } from './entities/user.entity';
 
-describe('ZiniPay checkout errors', () => {
+describe('EPS checkout errors', () => {
   const actor = '507f1f77bcf86cd799439011';
   const packageId = '507f1f77bcf86cd799439012';
 
@@ -27,7 +27,10 @@ describe('ZiniPay checkout errors', () => {
     Object.assign(service, {
       db: { collection: jest.fn((name: string) => collections[name]) },
       users: { findById: jest.fn(() => memberQuery) },
-      ziniPay: {
+      eps: {
+        mode: 'demo',
+        merchantId: jest.fn(() => 'merchant-demo'),
+        newTransactionId: jest.fn(() => '20261207123456789012'),
         isConfigured: jest.fn(() => true),
         createInvoice: jest.fn().mockRejectedValue(error),
       },
@@ -50,7 +53,7 @@ describe('ZiniPay checkout errors', () => {
       await expect(checkout).rejects.toBe(error);
       const orders = ctx.collections[purpose === 'premium' ? 'premium_orders' : 'connection_orders'];
       expect(orders.updateOne).toHaveBeenCalledWith(
-        { id: expect.any(String) },
+        { id: expect.any(String), status: 'pending' },
         { $set: expect.objectContaining({ status: 'failed' }) },
       );
     },
@@ -64,7 +67,7 @@ describe('ZiniPay checkout errors', () => {
         ? ctx.service.createPremiumPayment(actor)
         : ctx.service.createPayment(actor, packageId);
       await expect(checkout).rejects.toThrow(
-        purpose === 'premium' ? 'Unable to start ZiniPay premium checkout' : 'Unable to create payment',
+        purpose === 'premium' ? 'Unable to start EPS premium checkout' : 'Unable to create payment',
       );
     },
   );

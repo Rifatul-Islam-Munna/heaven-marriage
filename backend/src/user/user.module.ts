@@ -17,6 +17,9 @@ import { MongooseModule } from '@nestjs/mongoose';
 import { User, UserSchema } from './entities/user.entity';
 import { Shortlist, ShortlistSchema } from './entities/shortlist.schema';
 import { ZiniPayService } from './zinipay.service';
+import { EpsService } from './eps.service';
+import { EpsPaymentsController } from './eps-payments.controller';
+import { EpsReconciliationService } from './eps-reconciliation.service';
 import { HttpModule } from '@nestjs/axios';
 import { PricingModule } from 'src/pricing/pricing.module';
 import { RequestNumber,RequestNumberSchema } from './entities/RequestNumber.schema';
@@ -28,8 +31,8 @@ import { PdfService } from './pdf.service';
 
 @Module({
   imports: [QuestionConfigModule,MongooseModule.forFeature([{ name: User.name, schema: UserSchema },{name:Shortlist.name,schema:ShortlistSchema},{name:RequestNumber.name, schema:RequestNumberSchema},{name:Counter.name,schema:CounterSchema}]),HttpModule,PricingModule],
-  controllers: [UserController,PlatformController,AiController,PublicController,ProfileAiController,PremiumAdminController],
-  providers: [PremiumAdminService,GeminiService,ProfileAiService,PlatformService,IdentityService,MessagingService,UserService,ZiniPayService,TelegramService,SmsService,OtpService,PdfService],
+  controllers: [UserController,PlatformController,AiController,PublicController,ProfileAiController,PremiumAdminController,EpsPaymentsController],
+  providers: [PremiumAdminService,GeminiService,ProfileAiService,PlatformService,IdentityService,MessagingService,UserService,ZiniPayService,EpsService,EpsReconciliationService,TelegramService,SmsService,OtpService,PdfService],
   exports: [MessagingService],
 })
 export class UserModule {}

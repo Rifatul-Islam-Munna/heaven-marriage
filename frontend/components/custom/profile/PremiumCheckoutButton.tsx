@@ -9,6 +9,7 @@ import { PostRequestAxios } from "@/api-hooks/api-hooks";
 import { useQueryWrapper } from "@/api-hooks/react-query-wrapper";
 import { useUser } from "@/lib/useUser";
 import { initiateCheckoutEvent } from "@/lib/google-tag-manager";
+import { epsCheckoutUrl } from "@/lib/payment-checkout";
 
 type PremiumSummary = { accountType?: string };
 
@@ -44,24 +45,14 @@ export default function PremiumCheckoutButton({ amount }: { amount: string }) {
         {},
       );
       if (error || !payment?.paymentUrl) {
-        toast.error(error?.message || "ZiniPay পেমেন্ট শুরু করা যায়নি।");
+        toast.error(error?.message || "EPS পেমেন্ট শুরু করা যায়নি।");
         return;
       }
-      const redirect = new URL(payment.paymentUrl);
-      const trustedHost =
-        redirect.hostname === "secure.zinipay.com" && !redirect.port;
-      if (
-        redirect.protocol !== "https:" ||
-        !trustedHost ||
-        redirect.username ||
-        redirect.password
-      ) {
-        throw new Error("Invalid payment URL");
-      }
+      const redirect = epsCheckoutUrl(payment.paymentUrl);
       await initiateCheckoutEvent("premium").catch(() => {});
       window.location.assign(redirect.href);
     } catch {
-      toast.error("নিরাপদ ZiniPay checkout চালু করা যায়নি। আবার চেষ্টা করুন।");
+      toast.error("নিরাপদ EPS checkout চালু করা যায়নি। আবার চেষ্টা করুন।");
     } finally {
       setPaying(false);
     }
@@ -93,10 +84,10 @@ export default function PremiumCheckoutButton({ amount }: { amount: string }) {
         {loading
           ? "অ্যাকাউন্ট যাচাই হচ্ছে..."
           : paying
-            ? "ZiniPay চালু হচ্ছে..."
+            ? "EPS চালু হচ্ছে..."
             : user
-              ? "ZiniPay-এ " + amount + " পেমেন্ট করুন"
-              : "লগইন করে ZiniPay পেমেন্ট করুন"}
+              ? "EPS-এ " + amount + " পেমেন্ট করুন"
+              : "লগইন করে EPS পেমেন্ট করুন"}
       </button>
       {!user && !loading && (
         <p className="mt-3 text-center text-xs text-blue-100">
@@ -110,7 +101,7 @@ export default function PremiumCheckoutButton({ amount }: { amount: string }) {
         </p>
       )}
       <p className="mt-2 text-center text-[11px] leading-5 text-blue-100">
-        ZiniPay থেকে পেমেন্ট সফলভাবে যাচাই হওয়ার পরেই Premium সদস্যপদ সক্রিয় হবে।
+        EPS থেকে পেমেন্ট সফলভাবে যাচাই হওয়ার পরেই Premium সদস্যপদ সক্রিয় হবে।
       </p>
     </>
   );

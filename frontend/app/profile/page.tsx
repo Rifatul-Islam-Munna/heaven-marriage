@@ -6,7 +6,7 @@ import type { Route } from "next";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle, BadgeCheck, Bookmark, Check, ChevronRight, Copy, Eye, EyeOff, IdCard, Loader2, Mail, Pencil, Phone,
-  Settings, ShieldCheck, Sparkles, Trash2, User as UserIcon, Users, Heart, HeartHandshake,
+  Settings, ShieldCheck, Sparkles, Trash2, User as UserIcon, Users, Heart, HeartHandshake, ReceiptText,
 } from "lucide-react";
 import { toast } from "sonner";
 import PlatformOverview from "@/components/custom/profile/PlatformOverview";
@@ -59,6 +59,7 @@ const quickLinks = [
   { href: "/profile/short-list", label: "My Favourites", hint: "আমি যাদের Favourite করেছি", icon: Heart },
   { href: "/profile/favourited-me", label: "Who Favourited Me", hint: "যারা আমার বায়োডাটা Favourite করেছেন", icon: HeartHandshake },
   { href: "/profile/numbers", label: "আমার সংযোগ", hint: "যাদের যোগাযোগ নম্বর পেয়েছেন", icon: Users },
+  { href: "/profile/purchase-history", label: "Purchase history", hint: "প্যাকেজ ও প্রিমিয়াম কেনাকাটার হিসাব", icon: ReceiptText },
   { href: "/profile/settings", label: "প্রোফাইল সেটিংস", hint: "পাসওয়ার্ড, ফোন ও ইমেইল", icon: Settings },
 ] as const;
 
@@ -150,7 +151,7 @@ const User = () => {
         <section className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
           <h2 className="mb-3 text-lg font-semibold text-gray-900">দ্রুত যান</h2>
           <ul className="space-y-1">
-            {quickLinks.filter(item => user.role === UserType.USER || !["/profile/matches", "/profile/recommendations", "/profile/short-list", "/profile/favourited-me"].includes(item.href)).map(item => {
+            {quickLinks.filter(item => user.role === UserType.USER || !["/profile/matches", "/profile/recommendations", "/profile/short-list", "/profile/favourited-me", "/profile/purchase-history"].includes(item.href)).map(item => {
               const Icon = item.icon;
               return <li key={item.href}>
                 <Link href={item.href as Route} className="group flex items-center gap-3 rounded-xl px-3 py-3 hover:bg-pink-50">
