@@ -24,6 +24,7 @@ function load(file) {
 }
 const { defaultQuestions } = load('lib/profile-questions.ts');
 const { buildBiodataWhatsappText, copyBiodataWhatsappText } = load('lib/biodata-whatsapp-share.ts');
+const { marriedStatus } = load('staticData/all-data.ts');
 const original = defaultQuestions.questions.find(q => q.path === 'maritalStatus');
 const edited = { ...original, type: 'multi_checkbox', answerStorage: 'dynamic', options: [
   { value: 'one-wife', label: 'বিবাহিত (একজন স্ত্রী রয়েছেন)' },
@@ -96,7 +97,64 @@ for (const compact of [false, true]) {
       assert.ok(buildBiodataWhatsappText(publicProfile, origin, options).includes(`*${label}* ${status}`));
       assert.ok(!buildBiodataWhatsappText({ ...publicProfile, publicQuestionSchema: hiddenSchema }, origin, options)
         .includes(`*${label}*`));
+
+      // Separate bride/groom questions have no maritalStatus path.
+      const separate = { ...edited, id: 'custom-' + gender, path: undefined, gender,
+        question: label, publicLabel: label, legacyKey: label };
+      const separateSchema = { ...schema, questions: [...schema.questions, separate] };
+      const separateProfile = { ...profile, profileQuestionSchema: separateSchema,
+        dynamicAnswers: { [edited.id]: ['one-wife'], [separate.id]: [choice] } };
+      assert.ok(buildBiodataWhatsappText(separateProfile, origin, options).includes(`*${label}* ${status}`));
+      const legacyCustom = { ...separateProfile, dynamicAnswers: {}, customFields: { [label]: status } };
+      assert.ok(buildBiodataWhatsappText(legacyCustom, origin, options).includes(`*${label}* ${status}`));
+      assert.ok(!buildBiodataWhatsappText({ ...separateProfile,
+        dynamicAnswers: { [separate.id]: [] } }, origin, options).includes(`*${label}*`));
+      const separatePublic = { ...separateProfile, profileQuestionSchema: undefined,
+        dynamicAnswers: undefined, maritalStatus: undefined, publicQuestionSchema: separateSchema,
+        publicAnswers: { [separate.id]: [choice] } };
+      assert.ok(buildBiodataWhatsappText(separatePublic, origin, options).includes(`*${label}* ${status}`));
+      for (const excluded of [{ showPublic: false }, { enabled: false },
+        { gender: gender === 'male' ? 'female' : 'male' }]) {
+        const excludedSchema = { ...separateSchema, questions: separateSchema.questions.map(q =>
+          q.id === separate.id ? { ...q, ...excluded } : q) };
+        assert.ok(!buildBiodataWhatsappText({ ...separatePublic, publicQuestionSchema: excludedSchema }, origin, options)
+          .includes(`*${label}*`));
+      }
     }
   }
-  console.log('PASS: both existing copy buttons, both genders, saved marital status, original contact options; no extra buttons');
+  // Keep both gender-specific questions and both answers in the same schema/profile.
+  const genderQuestions = [
+    { ...edited, id: 'custom-male', path: undefined, gender: 'male',
+      question: 'পাত্রের বৈবাহিক অবস্থা', publicLabel: 'পাত্রের বৈবাহিক অবস্থা' },
+    { ...edited, id: 'custom-female', path: undefined, gender: 'female',
+      question: 'পাত্রীর বৈবাহিক অবস্থা', publicLabel: 'পাত্রীর বৈবাহিক অবস্থা' },
+  ];
+  const combinedSchema = { ...schema, questions: [...schema.questions, ...genderQuestions] };
+  for (const [index, gender] of ['male', 'female'].entries()) {
+    const label = genderQuestions[index].publicLabel + 'ঃ';
+    for (const includeContactNumber of [false, true]) {
+      const bothAnswers = { ...user, gender, profileQuestionSchema: combinedSchema,
+        dynamicAnswers: { [edited.id]: ['Unmarried'],
+          'custom-male': ['one-wife'], 'custom-female': ['divorced-children'] } };
+      const status = edited.options[index].label;
+      await copyBiodataWhatsappText(bothAnswers, origin, { includeContactNumber });
+      assert.equal(clipboard.split(`*${label}* ${status}`).length - 1, 1);
+      assert.ok(!clipboard.includes(edited.options[1 - index].label));
+      assert.ok(!clipboard.includes('অবিবাহিত'));
+
+      for (const option of marriedStatus.filter(option => option.en !== 'all' &&
+        (option.gender === 'all' || option.gender === gender))) {
+        // Check every actual saved male/female status, including legacy scalar storage.
+        for (const saved of [
+          { maritalStatus: option.en, profileQuestionSchema: defaultQuestions },
+          { maritalStatus: '', profileQuestionSchema: schema, dynamicAnswers: { [edited.id]: [option.en] } },
+        ]) {
+          await copyBiodataWhatsappText({ ...user, ...saved, gender }, origin, { includeContactNumber });
+          assert.equal(clipboard.split(`*${label}* ${option.bn}`).length - 1, 1);
+        }
+      }
+    }
+    console.log(`PASS: ${gender} marital status copied with/without contacts; all saved status options`);
+  }
+  console.log('PASS: both existing copy buttons, separate male/female questions, legacy/dynamic answers, contact options');
 })().catch(error => { console.error(error); process.exitCode = 1; });

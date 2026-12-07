@@ -9,7 +9,7 @@ import { districts } from "@/staticData/districts";
 import { upazilas } from "@/staticData/upazilas";
 import { savedBiodataAddress } from "./biodata-address";
 import { ageFromBirthDate, formatBirthDate } from "./birth-date";
-import { defaultQuestions, readQuestionAnswer } from "./profile-questions";
+import { defaultQuestions, readQuestionAnswer, type ProfileQuestion } from "./profile-questions";
 import { profileQuestionOptions } from "./profile-question-options";
 import { visiblePublicAnswer } from "./biodata-visible-answer";
 
@@ -96,20 +96,35 @@ const formatHeight = (height?: string | number) => {
 
 const formatMaritalStatus = (user: User) => {
   const schema = user.publicQuestionSchema || user.profileQuestionSchema || defaultQuestions;
-  const question = schema.questions.find(q => q.path === "maritalStatus");
-  if (user.publicQuestionSchema && question && (!question.enabled || !question.showPublic)) return "";
-  const raw = question
-    ? Object.prototype.hasOwnProperty.call(user.publicAnswers || {}, question.id)
-      ? user.publicAnswers?.[question.id] : readQuestionAnswer(user, question)
-    : user.maritalStatus;
-  const answer = visiblePublicAnswer(raw);
-  if (answer === undefined || answer === null || answer === "") return "";
-  const choices = question ? profileQuestionOptions(question, user.gender, user) : [];
-  return (Array.isArray(answer) ? answer : [answer]).map(value =>
-    choices.find(option => option.value === String(value))?.label ||
-    marriedStatus.find(option => option.en === String(value))?.bn ||
-    (typeof value === "string" ? cleanText(value) : ""),
-  ).filter(Boolean).join(", ");
+  const questions = schema.questions.filter(q => {
+    if (!q.enabled || (user.publicQuestionSchema && !q.showPublic) ||
+      (q.gender !== "both" && q.gender !== user.gender)) return false;
+    if (q.path) return q.path === "maritalStatus";
+    // Gender-specific replacements can store the answer by question ID or legacy label.
+    return [q.question, q.publicLabel, q.legacyKey].some(label =>
+      /^(?:(?:পাত্রের|পাত্রীর|আপনার|নিজের|বর্তমান))*বৈবাহিকঅবস্থা$|^(?:(?:bride|groom)s?|your|current)?maritalstatus$/.test(
+        (label || "").normalize("NFC").replace(/[\sঃ:?!।*'’]/g, "").toLowerCase(),
+      ));
+  }).sort((a, b) => Number(b.gender === user.gender) - Number(a.gender === user.gender) ||
+    Number(b.path === "maritalStatus") - Number(a.path === "maritalStatus"));
+
+  const format = (raw: unknown, question?: ProfileQuestion) => {
+    const answer = visiblePublicAnswer(raw);
+    if (answer === undefined || answer === null || answer === "") return "";
+    const choices = question ? profileQuestionOptions(question, user.gender, user) : [];
+    return (Array.isArray(answer) ? answer : [answer]).map(value =>
+      choices.find(option => option.value === String(value))?.label ||
+      marriedStatus.find(option => option.en === String(value))?.bn ||
+      (typeof value === "string" ? cleanText(value) : ""),
+    ).filter(Boolean).join(", ");
+  };
+  for (const question of questions) {
+    const raw = Object.prototype.hasOwnProperty.call(user.publicAnswers || {}, question.id)
+      ? user.publicAnswers?.[question.id] : readQuestionAnswer(user, question);
+    // An explicitly cleared selection must not restore an older marital status.
+    if (raw !== undefined) return format(raw, question);
+  }
+  return user.publicQuestionSchema ? "" : format(user.maritalStatus);
 };
 
 const formatEducationBackground = (user: User) =>
