@@ -843,6 +843,7 @@ export class UserService implements OnModuleInit {
       );
   }
   async finMyProfile(id: string) {
+    await this.platform.recoverMemberEntitlements(id);
     const findOne = await this.userModel
       .findById(id)
       .select('  -password -otpNumber -otpValidatedAt ')

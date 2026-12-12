@@ -20,6 +20,7 @@ import IncomeOverview from './IncomeOverview';
 import { formatPremiumFee,premiumTotal, resolvePremiumSettings, type PremiumSettings } from '@/lib/premium-settings';
 import PremiumMembersPanel from './PremiumMembersPanel';
 import PremiumLiveEditor from './PremiumLiveEditor';
+import PremiumWalletUpgrade from './PremiumWalletUpgrade';
 import {
   DashboardHeader, DashboardPage, DashButton, KpiCard, KpiRow, Panel, PlainHeader, Segmented, SortHeader,
   StatusPill, Toggle, fieldClass, formatWhen, labelClass, type SortState,
@@ -754,7 +755,7 @@ function MatchingTab({ settings, onSaved }: { settings?: Settings; onSaved: () =
   </div>;
 }
 
-function PremiumTab({ settings, onSaved }: { settings?: Settings; onSaved: () => void }) {
+function PremiumTab({ settings, onSaved, isAdmin = false }: { settings?: Settings; onSaved: () => void; isAdmin?: boolean }) {
   const saved = useMemo(() => resolvePremiumSettings(settings?.premium), [settings]);
   const [premium, setPremium] = useState<PremiumSettings>(saved);
   const [busy, setBusy] = useState(false);
@@ -845,6 +846,9 @@ function PremiumTab({ settings, onSaved }: { settings?: Settings; onSaved: () =>
           <p className="text-[11px] text-blue-800">Price + service charge · Never silently charge extra connections</p>
         </div>
       </div>
+      <p className="mt-3 text-[12px] leading-5 text-blue-900">Included wallet connections controls phone-number unlocks: set 3 to let each new Premium buyer unlock 3 profiles. Team-assisted connections is a separate team service. Save Premium service to apply this to new purchases.</p>
+      <button type="button" disabled={busy} onClick={() => set('includedConnections', 3)}
+        className="mt-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-100 disabled:opacity-40">Use 3 phone unlocks for new buyers</button>
       <div className="mt-4 space-y-4">
         <div><label htmlFor="premium-extras" className={labelClass}>Extra connections rule (shown to customers)</label>
           <textarea id="premium-extras" value={premium.extraConnectionPolicy} maxLength={1000} rows={3}
@@ -865,6 +869,7 @@ function PremiumTab({ settings, onSaved }: { settings?: Settings; onSaved: () =>
             onChange={e=>set('adDescription',e.target.value)} className={cn(fieldClass,'resize-y')}/></div>
       </div>
     </Panel>
+    {isAdmin && <PremiumWalletUpgrade/>}
     <Panel title="Public premium page" description="Text shown at /premium.">
       <div className="space-y-4">
         <div><label htmlFor="premium-intro" className={labelClass}>Introduction</label>
@@ -1091,12 +1096,13 @@ export default function ServicesManager({mode='all'}:{mode?:ServicesMode}) {
         {href:'#premium-members-panel',label:'সদস্য ও সার্ভিস প্রগ্রেস'},
         {href:'#premium-visual-preview',label:'ভিজ্যুয়াল প্রিভিউ'},
         {href:'#premium-edit-settings',label:'প্যাকেজ ও কনটেন্ট এডিট'},
+        ...(staffSession.data?.role === 'admin' ? [{href:'#premium-wallet-fix',label:'Fix existing phone unlocks'}] : []),
       ].map(item=><a key={item.href} href={item.href}
         className="inline-flex min-h-9 items-center rounded-lg bg-slate-50 px-3 text-[12px] font-semibold text-slate-700 transition hover:bg-rose-50 hover:text-rose-800">
         {item.label}
       </a>)}
     </nav>
-    <PremiumTab settings={settingsQuery.data} onSaved={refreshSettings}/>
+    <PremiumTab settings={settingsQuery.data} onSaved={refreshSettings} isAdmin={staffSession.data?.role === 'admin'}/>
   </DashboardPage>;
 
   if(mode==='payments')return <DashboardPage>

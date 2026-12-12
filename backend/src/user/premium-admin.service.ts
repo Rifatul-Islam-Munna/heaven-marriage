@@ -6,12 +6,15 @@ import {PlatformService} from './platform.service';
 import {premiumEntitlement,premiumIsActive,premiumActivationFilter,premiumActivationUpdate,premiumNeedsNewTerm,PREMIUM_STAGES} from './premium-service';
 import {resolvePremiumSettings} from './premium-settings';
 import {randomUUID} from 'node:crypto';
+import {previewPremiumWalletUpgrade,applyPremiumWalletUpgrade} from './premium-wallet-upgrade';
 
 @Injectable()
 export class PremiumAdminService {
   constructor(@InjectConnection() private readonly db:Connection,
     @InjectModel(User.name) private readonly users:Model<UserDocument>,
     private readonly platform:PlatformService){}
+  previewWalletUpgrade(actor:string,body:unknown){return previewPremiumWalletUpgrade(this.db,actor,body);}
+  applyWalletUpgrade(actor:string,id:string){return applyPremiumWalletUpgrade(this.db,actor,id);}
   async list(query='',page=1){
     if(!Number.isInteger(page)||page<1||page>1000)throw new BadRequestException('Invalid page');
     const q=String(query||'').trim().replace(/[^\p{L}\p{N} @_-]/gu,'').slice(0,80);

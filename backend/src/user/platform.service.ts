@@ -27,6 +27,7 @@ import {buildIncomeReport,type SettledOrder} from './admin-income';
 import { dailyRotationExpression, selectDiscovery } from './discovery-selection';
 import { discoveryCycle, recordDiscoveryEvent } from './discovery-cycle';
 import { biodataIdFilter } from './biodata-id';
+import { recoverMemberEntitlements } from './membership-recovery';
 
 @Injectable()
 export class PlatformService implements OnModuleInit {
@@ -43,6 +44,7 @@ export class PlatformService implements OnModuleInit {
   async onModuleInit() {
     for (const name of ['connection_orders', 'premium_orders']) {
       await this.db.collection(name).createIndex({ gateway: 1, status: 1, nextVerificationAt: 1 });
+      await this.db.collection(name).createIndex({ userId: 1, status: 1, paidAt: 1, createdAt: 1 });
       await this.db.collection(name).createIndex({ id: 1 }, {
         unique: true, partialFilterExpression: { id: { $type: 'string' } },
       });
@@ -51,6 +53,8 @@ export class PlatformService implements OnModuleInit {
       { paymentId: 1 }, { unique: true, partialFilterExpression: { paymentId: { $type: 'string' } } },
     );
     await this.db.collection('premium_orders').createIndex({ userId: 1, createdAt: -1 });
+    await this.db.collection('premium_wallet_upgrades').createIndex({ id: 1 }, { unique: true });
+    await this.db.collection('requestnumbers').createIndex({ userId: 1, requestUserId: 1 });
     await this.db
       .collection('connection_orders')
       .createIndex(
@@ -148,6 +152,7 @@ export class PlatformService implements OnModuleInit {
         profile: await this.profile(target, actor),
         alreadyUnlocked: true,
       };
+    await this.recoverMemberEntitlements(actor);
     for (let attempt = 0; attempt < 5; attempt++) {
       await this.expire(actor);
       const u: any = await this.users.findById(actor).lean();
@@ -263,6 +268,7 @@ export class PlatformService implements OnModuleInit {
       }
   }
   async connections(actor: string) {
+    await this.recoverMemberEntitlements(actor);
     await this.expire(actor);
     const u: any = await this.users
       .findById(actor)
@@ -319,6 +325,9 @@ export class PlatformService implements OnModuleInit {
       if(result.matchedCount)return;
     }
     throw new BadRequestException('Premium membership changed. Refresh and retry.');
+  }
+  async recoverMemberEntitlements(actor: string) {
+    return recoverMemberEntitlements(this.db, actor, true);
   }
   async trackingUser(actor: string) {
     const user = await this.users.findById(actor)
@@ -1386,6 +1395,7 @@ export class PlatformService implements OnModuleInit {
     return buildIncomeReport(connections as unknown as SettledOrder[],premium as unknown as SettledOrder[]);
   }
   async summary(actor: string) {
+    const connections = await this.connections(actor);
     const u: any = await this.users.findById(actor).lean();
     if (!u) throw new NotFoundException('Account unavailable');
     const config=await this.questionConfig.get();
@@ -1415,7 +1425,7 @@ export class PlatformService implements OnModuleInit {
         approved: stage === 'published',
         published: stage === 'published',
       },
-      connections: await this.connections(actor),
+      connections,
     };
   }
 

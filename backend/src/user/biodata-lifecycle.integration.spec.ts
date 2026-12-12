@@ -47,6 +47,7 @@ describe('Biodata deletion requests and submission lifecycle (isolated MongoDB)'
     await service.onModuleInit();
     writer = Object.assign(Object.create(UserService.prototype), {
       userModel: users,
+      platform: service,
       logger: {debug:jest.fn(),warn:jest.fn()},
       questions: { get: async () => ({
         revision:0,questions: BUILTINS.filter(question => question.path === 'age'),

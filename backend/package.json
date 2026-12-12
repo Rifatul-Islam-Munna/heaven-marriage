@@ -18,6 +18,7 @@
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./test/jest-e2e.json",
+    "repair:memberships": "node scripts/repair-memberships.cjs",
     "test:upgrade": "jest --runInBand --testPathPatterns=\"profile-ai.spec|policy-messenger|platform.integration|identity.spec|http-security|user.entity.spec\"",
     "test:gemini-sdk": "npm run build && node scripts/verify-gemini.cjs"
   },
