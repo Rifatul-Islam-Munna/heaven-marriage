@@ -234,6 +234,16 @@ describe('Existing buyer entitlement recovery (isolated MongoDB)', () => {
     expect((await users.findById(id)).numberOfConnections).toBe(4);
   });
 
+  it.each([false, true])('safely skips a deleted member with an existing paid receipt (apply=%s)', async apply => {
+    const member = await account(), id = String(member._id);
+    await paid(id);
+    await users.deleteOne({ _id: member._id });
+    const results = await recoverMemberEntitlements(db, id, apply);
+    expect(results.length).toBeGreaterThan(0);
+    expect(results.every(result => result.status === 'unchanged' && !result.applied)).toBe(true);
+    expect(await users.findById(id)).toBeNull();
+  });
+
   it('re-checks order status when concurrent account changes force a retry', async () => {
     const member = await account({ isSubscriber: true }), id = String(member._id);
     await paid(id);

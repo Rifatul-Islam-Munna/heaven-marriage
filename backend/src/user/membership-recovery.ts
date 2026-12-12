@@ -160,14 +160,19 @@ export async function recoverMemberEntitlements(db: Connection, memberId: string
   const run = async (reference: string, planner: (member: any) => RecoveryPlan | Promise<RecoveryPlan>) => {
     for (let attempt = 0; attempt < 5; attempt++) {
       const member = apply ? await users.findOne({ _id: uid }) : preview;
+      if (!member) {
+        results.push({ ...unchanged('Member unavailable'), memberId, reference, applied: false });
+        return;
+      }
       const plan = await planner(member);
       const result = { status: plan.status, reason: plan.reason, credits: plan.credits, memberId, reference, applied: false };
       if (!apply || plan.status !== 'repair') {
         if (!apply && plan.status === 'repair') {
-          preview = { ...member, ...plan.update.$set };
-          if (plan.update.$inc) preview.numberOfConnections = (member.numberOfConnections || 0) + plan.credits;
-          preview.creditedPaymentIds = [...(member.creditedPaymentIds || []), ...plan.update.$addToSet.creditedPaymentIds.$each];
-          for (const [key, value] of Object.entries(plan.update.$push)) preview[key] = [...(member[key] || []), value];
+          const nextPreview: NonNullable<typeof member> = { ...member, ...plan.update.$set };
+          if (plan.update.$inc) nextPreview.numberOfConnections = (member.numberOfConnections || 0) + plan.credits;
+          nextPreview.creditedPaymentIds = [...(member.creditedPaymentIds || []), ...plan.update.$addToSet.creditedPaymentIds.$each];
+          for (const [key, value] of Object.entries(plan.update.$push)) nextPreview[key] = [...(member[key] || []), value];
+          preview = nextPreview;
         }
         results.push(result); return;
       }
