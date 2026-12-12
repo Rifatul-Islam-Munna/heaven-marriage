@@ -152,10 +152,11 @@ export const requestNumber = async (payoad: {
   requestUserId: string;
 }) => {
   const [data, error] = await PostRequestAxios<{
-    userData: Record<string, unknown>;
+    userData?: Record<string, unknown>;
+    profile: User;
   }>("/user/request-for-number", payoad);
 
-  if (data) {
+  if (data?.userData) {
     const cookie = await cookies();
 
     cookie.set("user", JSON.stringify(data?.userData) || "", {

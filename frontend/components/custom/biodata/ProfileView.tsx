@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { User } from "@/@types/user";
-import { GetRequestNormal, PostRequestAxios } from "@/api-hooks/api-hooks";
+import { PostRequestAxios } from "@/api-hooks/api-hooks";
 import { useQueryWrapper } from "@/api-hooks/react-query-wrapper";
 import { useCommonMutationApi } from "@/api-hooks/use-api-mutation";
 import {
@@ -107,7 +107,7 @@ function SectionCard({ section, expanded, onToggle, showTopicLink }: { section: 
 export default function ProfileView({ id }: ProfileViewProps) {
   const queryClient = useQueryClient();
   const router = useRouter();
-  const { user } = useUser();
+  const { user, loading: userLoading } = useUser();
   const [checkingAccess, setCheckingAccess] = useState(false);
   const [unlockOpen, setUnlockOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
@@ -118,8 +118,9 @@ export default function ProfileView({ id }: ProfileViewProps) {
   const [closedSections, setClosedSections] = useState<Set<string>>(() => new Set());
   const topicRailRef = useRef<HTMLDivElement>(null);
   const [topicScroll, setTopicScroll] = useState({ left: false, right: false });
-  const { data: userData, isLoading, refetch } = useQueryWrapper<User>(
-    ["get-user", id], `/user/get-one-user?id=${id}`, { enabled: !!id, staleTime: 0 }, 0, "bio-data-info",
+  const profileKey = ["get-user", id, user?._id || "anonymous"];
+  const { data: userData, isLoading } = useQueryWrapper<User>(
+    profileKey, `/user/get-one-user?id=${id}`, { enabled: !!id && !userLoading, staleTime: 0 }, 0, "bio-data-info",
   );
   // Always render with the exact question revision the backend used to filter this profile.
   const questionSchema = userData?.publicQuestionSchema || defaultQuestions;
@@ -158,7 +159,7 @@ export default function ProfileView({ id }: ProfileViewProps) {
   });
   const unlocking = checkingAccess;
 
-  if (isLoading) return <div className="min-h-screen bg-gray-50 px-4 py-6">
+  if (isLoading || userLoading) return <div className="min-h-screen bg-gray-50 px-4 py-6">
     <div className="mx-auto max-w-6xl animate-pulse space-y-4 lg:grid lg:grid-cols-[340px_minmax(0,1fr)] lg:gap-6 lg:space-y-0">
       <div className="h-80 rounded-3xl bg-white" />
       <div className="space-y-4"><div className="h-40 rounded-2xl bg-white" /><div className="h-64 rounded-2xl bg-white" /></div>
@@ -415,23 +416,17 @@ export default function ProfileView({ id }: ProfileViewProps) {
     if (!user?._id || !userData._id) return;
     setCheckingAccess(true);
     try {
-      const currentUser = await queryClient.fetchQuery({
-        queryKey: ["number-request-user-profile", user._id],
-        queryFn: () => GetRequestNormal<User>("/user/get-my-profile", 0, "number-request-user-profile"),
-        staleTime: 0,
-      });
-      if (!userData.identityUnlocked && (currentUser?.numberOfConnections ?? 0) <= 0) {
-        toast("আপনার কোনো কানেকশন নেই", { description: "প্যাকেজ বেছে নিয়ে কানেকশন কিনুন।" });
-        router.push("/#pricing");
-        return;
-      }
-      const result = await requestNumber({ userId: currentUser._id ?? user._id, requestUserId: userData._id });
+      // The server checks existing access before balance; retries at zero credits must work.
+      const result = await requestNumber({ userId: user._id, requestUserId: userData._id });
       if (result?.data) {
+        queryClient.setQueryData(profileKey, result.data.profile);
         toast.success("পরিচয় ও যোগাযোগ আনলক হয়েছে");
-        await refetch();
-        await Promise.all(["number-request-user-profile", "get-my-profile", "get-my-profile-for-success"].map(key =>
+        void Promise.all(["get-user", "get-user-data", "platform-summary", "number-request-user-profile", "get-my-profile", "get-my-profile-for-success"].map(key =>
           queryClient.invalidateQueries({ queryKey: [key], exact: false })));
         window.setTimeout(() => scrollTo("contact"), 300);
+      } else if (result?.error?.message === "Not enough connections. Please purchase a package.") {
+        toast("আপনার কোনো কানেকশন নেই", { description: "প্যাকেজ বেছে নিয়ে কানেকশন কিনুন।" });
+        router.push("/pricing");
       } else {
         toast.error(result?.error?.message || "নম্বর রিকোয়েস্ট করা যায়নি। আবার চেষ্টা করুন।");
       }

@@ -2,6 +2,7 @@
 
 import { useQueryWrapper } from "@/api-hooks/react-query-wrapper";
 import React from "react";
+import Link from "next/link";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import {
@@ -25,7 +26,8 @@ interface RequestUser {
 interface RequestData {
   _id: string;
   userId: string;
-  requestUserId: RequestUser;
+  requestUserId: RequestUser | null;
+  profileId: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -43,7 +45,7 @@ interface ApiResponse {
 const Numbers = () => {
   const [page, setPage] = React.useState(1);
 
-  const { data, isLoading } = useQueryWrapper<ApiResponse>(
+  const { data, isLoading, isError, refetch } = useQueryWrapper<ApiResponse>(
     ["get-user-data", page],
     `/user/get-my-request-number?page=${page}`,
   );
@@ -77,6 +79,11 @@ const Numbers = () => {
       </div>
     );
   }
+
+  if (isError) return <div className="p-6 text-center">
+    <p className="mb-3">কানেকশন লোড করা যায়নি। আবার চেষ্টা করুন।</p>
+    <Button onClick={() => void refetch()}>আবার চেষ্টা করুন</Button>
+  </div>;
 
   if (!responseData?.data || responseData.data.length === 0) {
     return (
@@ -113,7 +120,7 @@ const Numbers = () => {
 
         {/* Cards Grid - Mobile First, Better Large Screen Layout */}
         <div className="space-y-4 md:space-y-0 md:grid md:grid-cols-2 xl:grid-cols-3 gap-4 lg:gap-6 mb-6 md:mb-8">
-          {responseData.data.map((request) => (
+          {responseData.data.map((request) => request.requestUserId ? (
             <Card
               key={request._id}
               className="hover:shadow-lg transition-shadow duration-200  shadow-none border border-gray-50 bg-white"
@@ -135,6 +142,7 @@ const Numbers = () => {
               </CardHeader>
 
               <CardContent className="space-y-3 md:space-y-4">
+                <Link href={`/biodata/${request.profileId}`} className="text-sm font-semibold text-pink-600 hover:underline">বায়োডাটা দেখুন</Link>
                 {/* Phone Number */}
                 <div className="flex items-center gap-3 p-3 bg-pink-50 rounded-lg">
                   <Phone className="w-5 h-5 text-pink-600 flex-shrink-0" />
@@ -153,7 +161,7 @@ const Numbers = () => {
                     className="text-pink-600 hover:bg-pink-100 flex-shrink-0"
                     onClick={() => {
                       navigator.clipboard.writeText(
-                        request?.requestUserId?.phoneNumber,
+                        request.requestUserId?.phoneNumber || "",
                       );
                     }}
                   >
@@ -183,7 +191,10 @@ const Numbers = () => {
                 </div>
               </CardContent>
             </Card>
-          ))}
+          ) : <Card key={request._id} className="p-5">
+            <p className="font-semibold">বায়োডাটা বর্তমানে উপলব্ধ নেই</p>
+            <p className="mt-2 text-sm text-gray-500">আনলক সংরক্ষিত আছে। বায়োডাটা আবার প্রকাশিত হলে দেখতে পারবেন।</p>
+          </Card>)}
         </div>
 
         {/* Pagination */}

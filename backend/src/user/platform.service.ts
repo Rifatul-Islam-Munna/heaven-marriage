@@ -22,7 +22,7 @@ import {describeProfileCompletion} from './profile-completion-snapshot';
 import { biodataStage, hasSubmittedBiodata } from './biodata-lifecycle';
 import { QuestionConfigService } from '../profile-questions/question-config.service';
 import { resolvePremiumSettings,premiumTotal } from './premium-settings';
-import {premiumEntitlement,premiumIsActive,PREMIUM_STAGES} from './premium-service';
+import {premiumEntitlement,premiumIsActive,premiumActivationUpdate,premiumActivationFilter,premiumNeedsNewTerm,PREMIUM_STAGES} from './premium-service';
 import {buildIncomeReport,type SettledOrder} from './admin-income';
 import { dailyRotationExpression, selectDiscovery } from './discovery-selection';
 import { discoveryCycle, recordDiscoveryEvent } from './discovery-cycle';
@@ -207,10 +207,11 @@ export class PlatformService implements OnModuleInit {
         await this.users.updateOne(
           { _id: target },
           { $inc: { profileContactRequests: 1 } },
-        );
+        ).catch((error) => this.logger.warn('Could not update contact request count: ' + String(error)));
         await recordDiscoveryEvent(this.db, target, 'connections')
           .catch((error) => this.logger.warn('Could not update discovery connection score: ' + String(error)));
-        await this.audit(actor, 'connection.unlock', target);
+        await this.audit(actor, 'connection.unlock', target)
+          .catch((error) => this.logger.warn('Could not audit completed connection unlock: ' + String(error)));
         return {
           message: 'Identity and contact unlocked',
           profile: await this.profile(target, actor),
@@ -273,9 +274,11 @@ export class PlatformService implements OnModuleInit {
       .sort({ createdAt: -1 })
       .limit(500)
       .toArray();
-    const used =
-      (u?.connectionUnlocks || []).filter((x: any) => x.status === 'active')
-        .length + legacy.length;
+    const history = [...(u?.connectionUnlocks || []), ...legacy.map((x) => ({
+      id: String(x._id), profileId: String(x.requestUserId), createdAt: x.createdAt,
+      status: 'active', paymentId: 'legacy',
+    }))].sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+    const used = new Set(history.filter(x => x.status === 'active').map(x => String(x.profileId))).size;
     const remaining = Math.max(0, u?.numberOfConnections || 0);
     const payments = await this.db
       .collection('connection_orders')
@@ -287,37 +290,35 @@ export class PlatformService implements OnModuleInit {
       total: used + remaining,
       used,
       remaining,
-      history: [
-        ...(u?.connectionUnlocks || []),
-        ...legacy.map((x) => ({
-          profileId: String(x.requestUserId),
-          createdAt: x.createdAt,
-          status: 'active',
-          paymentId: 'legacy',
-        })),
-      ],
+      history,
       packages: u?.connectionGrants || [],
       payments,
     };
   }
   /** Preserve the old Member Management toggle while creating the same service record as Premium Admin. */
   async adminTogglePremium(actor:string,id:string,activate:boolean){
-    const user:any=await this.users.findById(id).select('role isSubscriber premiumService').lean();
-    if(!user||user.role!==UserType.USER)throw new NotFoundException('Member unavailable');
-    const update:Record<string,unknown>={isSubscriber:activate};
-    if(activate&&(!user.premiumService||!premiumIsActive(user))){
-      const plan=resolvePremiumSettings((await this.db.collection('platform_settings')
-        .findOne({key:'public'}))?.premium);
-      update.premiumService=premiumEntitlement(plan,new Date(),'admin');
-    }
-    if(!activate&&user.premiumService){
-      update['premiumService.stage']='paused';
-      update['premiumService.updatedAt']=new Date();
-    }
-    await this.users.updateOne({_id:id,role:UserType.USER},{$set:update});
+    await this.setPremiumActive(id,activate);
     await this.audit(actor,activate?'premium.admin.activate':'premium.admin.deactivate',id,
       'Member Management premium toggle');
     return {message:activate?'Premium activated':'Premium deactivated'};
+  }
+  async setPremiumActive(id:string,activate:boolean){
+    for(let attempt=0;attempt<5;attempt++){
+      const user:any=await this.users.findById(id).select('role isSubscriber premiumService').lean();
+      if(!user||user.role!==UserType.USER)throw new NotFoundException('Member unavailable');
+      let update:any={$set:{isSubscriber:activate}};
+      if(activate&&premiumNeedsNewTerm(user)){
+        const plan=resolvePremiumSettings((await this.db.collection('platform_settings')
+          .findOne({key:'public'}))?.premium);
+        update=premiumActivationUpdate(premiumEntitlement(plan,new Date(),'admin'),'premium:admin:'+randomUUID());
+      } else if(user.premiumService&&(!activate||user.premiumService.stage==='paused')){
+        update.$set['premiumService.stage']=activate?'onboarding':'paused';
+        update.$set['premiumService.updatedAt']=new Date();
+      }
+      const result=await this.users.updateOne({_id:id,role:UserType.USER,...premiumActivationFilter(user)},update);
+      if(result.matchedCount)return;
+    }
+    throw new BadRequestException('Premium membership changed. Refresh and retry.');
   }
   async trackingUser(actor: string) {
     const user = await this.users.findById(actor)
@@ -609,7 +610,6 @@ export class PlatformService implements OnModuleInit {
 
     const snapshot = resolvePremiumSettings(order.premiumSnapshot);
     const entitlement = premiumEntitlement(snapshot, new Date(), order.gateway === 'eps' ? 'eps' : 'zinipay');
-    const included = snapshot.includedConnections;
     const update = await this.users.collection.updateOne(
       {
         _id: this.oid(order.userId),
@@ -617,24 +617,8 @@ export class PlatformService implements OnModuleInit {
         role: UserType.USER,
       },
       {
-        $set: { isSubscriber: true, premiumService: entitlement },
+        ...premiumActivationUpdate(entitlement,'premium:'+paymentId),
         $addToSet: { creditedPaymentIds: paymentId } as any,
-        ...(included > 0
-          ? {
-              $inc: { numberOfConnections: included },
-              $push: {
-                connectionGrants: {
-                  id: 'premium:' + paymentId,
-                  quantity: included,
-                  used: 0,
-                  status: 'active',
-                  source: 'premium',
-                  createdAt: new Date(),
-                  expiresAt: entitlement.expiresAt,
-                },
-              },
-            }
-          : {}),
       } as any,
     );
     const member = await this.users.collection.findOne({
@@ -1052,17 +1036,7 @@ export class PlatformService implements OnModuleInit {
     if (c.kind === 'premium' && p.status === 'active') {
       if (!['paid', 'active'].includes(c.status))
         throw new BadRequestException('Confirm payment before activation');
-      const existingMember:any=await this.users.findById(c.userId).select('premiumService').lean();
-      const set:any={isSubscriber:true};
-      if(!existingMember?.premiumService){
-        const settings=resolvePremiumSettings((await this.db.collection('platform_settings')
-          .findOne({key:'public'}))?.premium);
-        set.premiumService=premiumEntitlement(settings,new Date(),'admin');
-      }
-      await this.users.updateOne(
-        { _id: c.userId,role:UserType.USER },
-        { $set:set },
-      );
+      await this.setPremiumActive(c.userId,true);
     }
     if (c.kind === 'premium' && p.status === 'refunded')
       await this.users.updateOne(

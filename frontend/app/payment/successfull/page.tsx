@@ -9,11 +9,13 @@ import { useQueryWrapper } from "@/api-hooks/react-query-wrapper";
 import { User } from "@/@types/user";
 import { getPaymentStatus, setUserData } from "@/actions/auth";
 import PurchaseTracker from "@/lib/PurchaseTracker";
+import { useQueryClient } from "@tanstack/react-query";
 
 type PaymentPurpose = "premium" | "connections";
 type PaymentState = "checking" | "pending" | "paid" | "failed";
 
 const PaymentSuccessContent = () => {
+  const queryClient = useQueryClient();
   const router = useRouter();
   const searchParams = useSearchParams();
   const orderId = searchParams.get("order_id") || "";
@@ -72,7 +74,10 @@ const PaymentSuccessContent = () => {
   );
 
   useEffect(() => {
-    if (!data) return;
+    if (!isPaid || !data) return;
+    queryClient.setQueryData(["get-my-profile-for-success"], data);
+    void Promise.all(["platform-summary", "get-my-profile", "number-request-user-profile", "member-purchase-history"].map(key =>
+      queryClient.invalidateQueries({ queryKey: [key] })));
     void setUserData({
       _id: data._id || "",
       name: data.name || "",
@@ -81,10 +86,11 @@ const PaymentSuccessContent = () => {
       email: data.email || "",
       phoneNumber: data.phoneNumber || "",
       isOtpVerified: data.isOtpVerified || "",
-      numberOfConnections: data.numberOfConnections || "",
+      numberOfConnections: data.numberOfConnections ?? 0,
+      isSubscriber: data.isSubscriber ?? false,
       gender: data.gender || "",
     });
-  }, [data]);
+  }, [data, isPaid, queryClient]);
 
   const title = isPaid
     ? "পেমেন্ট সফল হয়েছে!"

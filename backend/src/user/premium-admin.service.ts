@@ -3,8 +3,9 @@ import {InjectConnection,InjectModel} from '@nestjs/mongoose';
 import {Connection,Model,Types} from 'mongoose';
 import {User,UserDocument,UserType} from './entities/user.entity';
 import {PlatformService} from './platform.service';
-import {premiumEntitlement,premiumIsActive,PREMIUM_STAGES} from './premium-service';
+import {premiumEntitlement,premiumIsActive,premiumActivationFilter,premiumActivationUpdate,premiumNeedsNewTerm,PREMIUM_STAGES} from './premium-service';
 import {resolvePremiumSettings} from './premium-settings';
+import {randomUUID} from 'node:crypto';
 
 @Injectable()
 export class PremiumAdminService {
@@ -69,7 +70,7 @@ export class PremiumAdminService {
     let service=member.premiumService;
     if(p.activate!==undefined){
       if(typeof p.activate!=='boolean')throw new BadRequestException('Activation must be a boolean');
-      if(p.activate && (!premiumIsActive(member) || !service)){
+      if(p.activate && premiumNeedsNewTerm(member)){
         const settings=resolvePremiumSettings((await this.db.collection('platform_settings')
           .findOne({key:'public'}))?.premium);
         service=premiumEntitlement(settings,now,'admin');
@@ -77,6 +78,7 @@ export class PremiumAdminService {
       }
       update.isSubscriber=p.activate;
       if(!p.activate && service)update['premiumService.stage']='paused';
+      else if(p.activate && service?.stage==='paused')update['premiumService.stage']='onboarding';
     }
     if((p.stage!==undefined||p.assistedUsed!==undefined||p.adminNotes!==undefined||p.expiresAt!==undefined) &&
       !service)throw new BadRequestException('Activate premium first');
@@ -116,7 +118,13 @@ export class PremiumAdminService {
       update.premiumService=merged;
     } else if(service && Object.keys(update).some(key=>key.startsWith('premiumService.')))
       update['premiumService.updatedAt']=now;
-    await this.users.updateOne({_id:id,role:UserType.USER},{$set:update});
+    const activation=update.premiumService
+      ? premiumActivationUpdate(update.premiumService as ReturnType<typeof premiumEntitlement>,'premium:admin:'+randomUUID())
+      : null;
+    const result=await this.users.updateOne({
+      _id:id,role:UserType.USER,...(p.activate!==undefined ? premiumActivationFilter(member) : {}),
+    },{...activation,$set:update});
+    if(!result.matchedCount)throw new BadRequestException('Premium membership changed. Refresh and retry.');
     if(update.offlineRecommendations!==undefined){
       await this.platform.audit(actor,'matching.admin.offline_count_updated',id,
         `Offline ${member.offlineRecommendations||0} -> ${update.offlineRecommendations}; ${reason}`);

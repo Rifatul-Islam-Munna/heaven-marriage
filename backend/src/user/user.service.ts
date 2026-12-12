@@ -1219,16 +1219,25 @@ export class UserService implements OnModuleInit {
     const balance = await this.platform.connections(userId);
     const page = Math.max(1, query.page || 1),
       limit = Math.min(100, Math.max(1, query.limit || 10));
-    const history = balance.history.slice((page - 1) * limit, page * limit);
+    const active = balance.history.filter(x => x.status === 'active' && x.profileId);
+    const seen = new Set<string>();
+    const unique = active.filter(x => {
+      const id = String(x.profileId);
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+    const history = unique.slice((page - 1) * limit, page * limit);
     const data = await Promise.all(
       history.map(async (x) => {
         try {
           return {
             ...x,
+            _id: x.id || String(x.profileId),
             requestUserId: await this.platform.profile(x.profileId, userId),
           };
         } catch {
-          return { ...x, requestUserId: null };
+          return { ...x, _id: x.id || String(x.profileId), requestUserId: null };
         }
       }),
     );
@@ -1236,8 +1245,10 @@ export class UserService implements OnModuleInit {
       data,
       page,
       limit,
-      totalItems: balance.history.length,
-      totalPages: Math.ceil(balance.history.length / limit),
+      totalItems: unique.length,
+      totalPages: Math.ceil(unique.length / limit),
+      hasNextPage: page * limit < unique.length,
+      hasPreviousPage: page > 1,
     };
   }
 
