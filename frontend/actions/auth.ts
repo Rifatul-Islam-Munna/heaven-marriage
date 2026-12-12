@@ -153,7 +153,7 @@ export const requestNumber = async (payoad: {
 }) => {
   const [data, error] = await PostRequestAxios<{
     userData?: Record<string, unknown>;
-    profile: User;
+    profile?: User;
   }>("/user/request-for-number", payoad);
 
   if (data?.userData) {

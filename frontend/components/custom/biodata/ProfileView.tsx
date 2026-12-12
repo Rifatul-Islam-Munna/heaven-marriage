@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { User } from "@/@types/user";
-import { PostRequestAxios } from "@/api-hooks/api-hooks";
+import { GetRequestNormal, PostRequestAxios } from "@/api-hooks/api-hooks";
 import { useQueryWrapper } from "@/api-hooks/react-query-wrapper";
 import { useCommonMutationApi } from "@/api-hooks/use-api-mutation";
 import {
@@ -403,28 +403,33 @@ export default function ProfileView({ id }: ProfileViewProps) {
     () => toast.error("কপি করা যায়নি"),
   );
   const onContact = () => {
+    if (unlocking) return;
     if (unlocked) { scrollTo("contact"); return; }
     if (requireLogin()) setUnlockOpen(true);
   };
-  const onShowNumber = () => {
-    if (!unlocked) {
-      toast("নম্বর এখনো আনলক করা নেই", { description: "নিচের নম্বর রিকোয়েস্ট বাটন থেকে আনলক করুন।" });
-    }
-    scrollTo("contact");
-  };
   const unlock = async () => {
-    if (!user?._id || !userData._id) return;
+    if (unlocking || !user?._id || !userData._id) return;
     setCheckingAccess(true);
     try {
       // The server checks existing access before balance; retries at zero credits must work.
       const result = await requestNumber({ userId: user._id, requestUserId: userData._id });
       if (result?.data) {
-        queryClient.setQueryData(profileKey, result.data.profile);
+        // Older API responses may omit the profile. Confirm saved access before showing success.
+        const profile = result.data.profile?.identityUnlocked && String(result.data.profile._id) === String(userData._id)
+          ? result.data.profile
+          : await GetRequestNormal<User>(`/user/get-one-user?id=${encodeURIComponent(userData._id)}`);
+        if (!profile?.identityUnlocked || String(profile._id) !== String(userData._id)) {
+          toast.error("আনলক নিশ্চিত করা যায়নি। আবার চেষ্টা করুন অথবা সাপোর্টে যোগাযোগ করুন।");
+          return;
+        }
+        queryClient.setQueryData(profileKey, profile);
+        setUnlockOpen(false);
         toast.success("পরিচয় ও যোগাযোগ আনলক হয়েছে");
         void Promise.all(["get-user", "get-user-data", "platform-summary", "number-request-user-profile", "get-my-profile", "get-my-profile-for-success"].map(key =>
           queryClient.invalidateQueries({ queryKey: [key], exact: false })));
         window.setTimeout(() => scrollTo("contact"), 300);
       } else if (result?.error?.message === "Not enough connections. Please purchase a package.") {
+        setUnlockOpen(false);
         toast("আপনার কোনো কানেকশন নেই", { description: "প্যাকেজ বেছে নিয়ে কানেকশন কিনুন।" });
         router.push("/pricing");
       } else {
@@ -450,7 +455,7 @@ export default function ProfileView({ id }: ProfileViewProps) {
     {shortlisting ? <Loader2 className="size-4 shrink-0 animate-spin" /> : <Heart className="size-4 shrink-0" />}
     <span>পছন্দের তালিকায় রাখুন</span>
   </button>;
-  const contactButton = <button type="button" onClick={onShowNumber}
+  const contactButton = <button type="button" onClick={onContact} disabled={unlocking}
     className="inline-flex min-h-14 w-full min-w-0 items-center justify-center gap-1.5 rounded-xl bg-primary px-2 py-2 text-[13px] font-bold text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
     <Phone className="size-4 shrink-0" aria-hidden /> নম্বর দেখুন
   </button>;
@@ -661,7 +666,7 @@ export default function ProfileView({ id }: ProfileViewProps) {
       </div>
     </div>
 
-    <AlertDialog open={unlockOpen} onOpenChange={setUnlockOpen}>
+    <AlertDialog open={unlockOpen} onOpenChange={open => { if (!unlocking) setUnlockOpen(open); }}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>যোগাযোগ আনলক করবেন?</AlertDialogTitle>
@@ -673,8 +678,8 @@ export default function ProfileView({ id }: ProfileViewProps) {
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>না, এখন না</AlertDialogCancel>
-          <AlertDialogAction onClick={() => void unlock()} disabled={unlocking} className="bg-primary hover:bg-primary">হ্যাঁ, আনলক করুন</AlertDialogAction>
+          <AlertDialogCancel disabled={unlocking}>না, এখন না</AlertDialogCancel>
+          <AlertDialogAction onClick={event => { event.preventDefault(); void unlock(); }} disabled={unlocking} className="bg-primary hover:bg-primary">হ্যাঁ, আনলক করুন</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

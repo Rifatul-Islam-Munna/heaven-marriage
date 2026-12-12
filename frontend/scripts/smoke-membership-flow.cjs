@@ -41,6 +41,7 @@ async function checkUnlock(result) {
   const unlock = callback(unlockCode, {
     user: { _id: 'member', numberOfConnections: 0 },
     userData: { _id: 'candidate', identityUnlocked: false },
+    unlocking: false,
     profileKey: ['get-user', 'candidate', 'member'],
     queryClient: {
       fetchQuery: () => { throw Error('Client balance must not gate existing access'); },
@@ -49,6 +50,7 @@ async function checkUnlock(result) {
     },
     requestNumber: async payload => { calls.sent.push(payload); return result; },
     setCheckingAccess: value => calls.busy.push(value), toast,
+    setUnlockOpen: () => {},
     router: { push: value => calls.pushed.push(value) },
     window: { setTimeout: fn => fn() }, scrollTo: () => {},
   });
